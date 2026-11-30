@@ -41,7 +41,7 @@ public class CampaignService {
     public CampaignResponse createCampaign(Long offreId, CreateCampaignRequest req) {
 
         Offre offre = offreRepository.findById(offreId)
-                .orElseThrow(() -> new RuntimeException("Offre not found"));
+                .orElseThrow(() -> new NoSuchElementException("Offre not found"));
 
         if (!profileApi.isAdvertiserActive(offre.getAdvertiserId())) {
             throw new IllegalStateException("Advertiser is not active");
@@ -80,15 +80,15 @@ public CampaignResponse activateCampaign(Long id) {
     Campaign campaign = campaignRepository.findById(id)
             .orElseThrow(() ->new NoSuchElementException("Offre not found"));
 
-    boolean alreadyActive = campaignRepository
-            .existsByOffre_IdAndStatusAndIdNot(
+    List<Campaign> activeCampaigns = campaignRepository
+            .findByOffre_IdAndStatusAndIdNot(
                     campaign.getOffre().getId(),
                     CampaignStatus.ACTIVE,
                     id);
 
-    if (alreadyActive) {
-        throw new IllegalStateException(
-                "Another active campaign already exists for this offer");
+    for (Campaign activeCampaign : activeCampaigns) {
+        activeCampaign.pause();
+        campaignRepository.save(activeCampaign);
     }
 
     campaign.activate();
@@ -108,7 +108,7 @@ public CampaignResponse activateCampaign(Long id) {
     @Transactional
     public CampaignResponse endCampaign(Long id) {
         Campaign campaign = campaignRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Campaign not found"));
+                .orElseThrow(() -> new NoSuchElementException("Campaign not found"));
 
         campaign.end();
 

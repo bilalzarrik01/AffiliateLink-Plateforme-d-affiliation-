@@ -16,6 +16,7 @@ import com.affiliatelink.offer.repository.OffreRepository;
 import com.affiliatelink.offer.repository.OffreSpecification;
 import com.affiliatelink.profile.Niche;
 import com.affiliatelink.profile.ProfileApi;
+import java.util.NoSuchElementException;
 
 @Service
 public class OffreService {
@@ -77,7 +78,7 @@ public Page<OffreResponse> getAllOffres(Pageable pageable, Long advertiserId , N
 @Transactional(readOnly = true)
 public OffreDetailResponse getOffreById(Long id) {
     Offre offre = offreRepository.findById(id)
-            .orElseThrow(() -> new RuntimeException("Offre not found"));
+            .orElseThrow(() -> new NoSuchElementException("Offre not found"));
 
     return offreMapper.toDetailResponse(offre);
 }
@@ -85,7 +86,7 @@ public OffreDetailResponse getOffreById(Long id) {
 @Transactional
 public OffreResponse updateOffre(Long id, UpdateOffreRequest req) {
     Offre offre = offreRepository.findById(id)
-        .orElseThrow(() -> new RuntimeException("Offre not found"));
+        .orElseThrow(() -> new NoSuchElementException("Offre not found"));
 
     offre.update(
         req.title(),

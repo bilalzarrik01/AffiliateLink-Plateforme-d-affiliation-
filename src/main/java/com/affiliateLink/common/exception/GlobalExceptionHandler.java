@@ -3,6 +3,8 @@ package com.affiliatelink.common.exception;
 import java.util.NoSuchElementException;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ProblemDetail;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -10,44 +12,45 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 @RestControllerAdvice
 public class GlobalExceptionHandler {
     @ExceptionHandler(EmailAlreadyExistsException.class)
-    @ResponseStatus(HttpStatus.CONFLICT)
-    String handleEmailAlreadyExists(EmailAlreadyExistsException ex) {
-        return ex.getMessage();
+    ProblemDetail handleEmailAlreadyExists(EmailAlreadyExistsException ex) {
+        return problem(HttpStatus.CONFLICT, ex.getMessage());
     }
 
     @ExceptionHandler(PublisherNotFoundException.class)
-    @ResponseStatus(HttpStatus.NOT_FOUND)
-    public String handlePublisherNotFound(PublisherNotFoundException ex) {
-        return ex.getMessage();
+    public ProblemDetail handlePublisherNotFound(PublisherNotFoundException ex) {
+        return problem(HttpStatus.NOT_FOUND, ex.getMessage());
     }
 
     @ExceptionHandler(AdvertiserNotFoundException.class)
-    @ResponseStatus(HttpStatus.NOT_FOUND)
-    public String advertiserNotFoundException(AdvertiserNotFoundException ex) {
-        return ex.getMessage();
+    public ProblemDetail advertiserNotFoundException(AdvertiserNotFoundException ex) {
+        return problem(HttpStatus.NOT_FOUND, ex.getMessage());
     }
 
     @ExceptionHandler(ProfileNotFoundException.class)
-    @ResponseStatus(HttpStatus.NOT_FOUND)
-    public String profileNotFoundException(ProfileNotFoundException ex) {
-        return ex.getMessage();
+    public ProblemDetail profileNotFoundException(ProfileNotFoundException ex) {
+        return problem(HttpStatus.NOT_FOUND, ex.getMessage());
     }
     @ExceptionHandler(InvalidStatusTransitionException.class)
-    @ResponseStatus(HttpStatus.CONFLICT)
-    public String invalidStatusTransitionException(InvalidStatusTransitionException ex){
-        return ex.getMessage();
+    public ProblemDetail invalidStatusTransitionException(InvalidStatusTransitionException ex){
+        return problem(HttpStatus.CONFLICT, ex.getMessage());
     }
     @ExceptionHandler(NoSuchElementException.class)
-@ResponseStatus(HttpStatus.NOT_FOUND)
-public String handleNotFound(NoSuchElementException ex) {
-    return ex.getMessage();
+public ProblemDetail handleNotFound(NoSuchElementException ex) {
+    return problem(HttpStatus.NOT_FOUND, ex.getMessage());
 }
 
 @ExceptionHandler(IllegalStateException.class)
-@ResponseStatus(HttpStatus.CONFLICT)
-public String handleIllegalState(IllegalStateException ex) {
-    return ex.getMessage();
+public ProblemDetail handleIllegalState(IllegalStateException ex) {
+    return problem(HttpStatus.CONFLICT, ex.getMessage());
 }
 
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    ProblemDetail handleValidation(MethodArgumentNotValidException ex) {
+        return problem(HttpStatus.BAD_REQUEST, "Request validation failed");
+    }
+
+    private ProblemDetail problem(HttpStatus status, String detail) {
+        return ProblemDetail.forStatusAndDetail(status, detail);
+    }
 
 }

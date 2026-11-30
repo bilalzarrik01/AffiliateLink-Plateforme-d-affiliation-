@@ -5,10 +5,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
+import java.util.List;
 import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -71,9 +73,9 @@ class CampaignServiceTest {
         when(campaign.getOffre()).thenReturn(offre);
         when(offre.getId()).thenReturn(10L);
 
-        when(campaignRepository.existsByOffre_IdAndStatusAndIdNot(
+        when(campaignRepository.findByOffre_IdAndStatusAndIdNot(
                 10L, CampaignStatus.ACTIVE, 1L))
-                .thenReturn(false);
+                .thenReturn(List.of());
 
         when(campaignRepository.save(campaign))
                 .thenReturn(campaign);
@@ -84,5 +86,31 @@ class CampaignServiceTest {
         // Then
         verify(campaign).activate();
         verify(campaignRepository).save(campaign);
+    }
+
+    @Test
+    void shouldPausePreviousActiveCampaignBeforeActivatingAnotherForSameOffer() {
+        // Given
+        Campaign previousActiveCampaign = mock(Campaign.class);
+        Campaign campaignToActivate = mock(Campaign.class);
+        Offre offre = mock(Offre.class);
+
+        when(campaignRepository.findById(2L))
+                .thenReturn(Optional.of(campaignToActivate));
+        when(campaignToActivate.getOffre()).thenReturn(offre);
+        when(offre.getId()).thenReturn(10L);
+        when(campaignRepository.findByOffre_IdAndStatusAndIdNot(
+                10L, CampaignStatus.ACTIVE, 2L))
+                .thenReturn(List.of(previousActiveCampaign));
+
+        // When
+        campaignService.activateCampaign(2L);
+
+        // Then
+        InOrder order = inOrder(previousActiveCampaign, campaignToActivate, campaignRepository);
+        order.verify(previousActiveCampaign).pause();
+        order.verify(campaignRepository).save(previousActiveCampaign);
+        order.verify(campaignToActivate).activate();
+        order.verify(campaignRepository).save(campaignToActivate);
     }
 }
