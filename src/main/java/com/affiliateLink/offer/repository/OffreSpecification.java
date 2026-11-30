@@ -1,9 +1,11 @@
-package com.affiliateLink.offer.repository;
+package com.affiliatelink.offer.repository;
+
+import java.util.Locale;
 
 import org.springframework.data.jpa.domain.Specification;
 
-import com.affiliateLink.offer.entity.Offre;
-import com.affiliateLink.profile.Niche;
+import com.affiliatelink.offer.entity.Offre;
+import com.affiliatelink.profile.Niche;
 
 public class OffreSpecification {
 
@@ -34,7 +36,7 @@ public static Specification<Offre> hasTag(String tag) {
 
         return cb.equal(
                 root.join("tags").get("name"),
-                tag.trim().toLowerCase()
+                tag.trim().toLowerCase(Locale.ROOT)
         );
     };
 }
@@ -44,7 +46,7 @@ public static Specification<Offre> hasKeyword(String keyword) {
             return null;
         }
 
-        String search = "%" + keyword.toLowerCase() + "%";
+        String search = "%" + keyword.toLowerCase(Locale.ROOT) + "%";
 
         return cb.or(
                 cb.like(cb.lower(root.get("title")), search),

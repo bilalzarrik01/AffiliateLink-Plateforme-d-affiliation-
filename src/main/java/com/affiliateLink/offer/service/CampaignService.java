@@ -1,21 +1,21 @@
 
-package com.affiliateLink.offer.service;
+package com.affiliatelink.offer.service;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import com.affiliateLink.offer.dto.CreateCampaignRequest;
-import com.affiliateLink.offer.dto.CampaignResponse;
-import com.affiliateLink.offer.entity.Campaign;
-import com.affiliateLink.offer.entity.Offre;
-import com.affiliateLink.offer.mapper.OffreMapper;
-import com.affiliateLink.offer.repository.CampaignRepository;
-import com.affiliateLink.offer.repository.OffreRepository;
-import com.affiliateLink.profile.ProfileApi;
+import com.affiliatelink.offer.dto.CreateCampaignRequest;
+import com.affiliatelink.offer.dto.CampaignResponse;
+import com.affiliatelink.offer.entity.Campaign;
+import com.affiliatelink.offer.entity.Offre;
+import com.affiliatelink.offer.mapper.OffreMapper;
+import com.affiliatelink.offer.repository.CampaignRepository;
+import com.affiliatelink.offer.repository.OffreRepository;
+import com.affiliatelink.profile.ProfileApi;
 import java.util.List;
 import java.util.NoSuchElementException;
 
-import com.affiliateLink.offer.entity.CampaignStatus;
+import com.affiliatelink.offer.entity.CampaignStatus;
 
 @Service
 public class CampaignService {
@@ -41,7 +41,7 @@ public class CampaignService {
     public CampaignResponse createCampaign(Long offreId, CreateCampaignRequest req) {
 
         Offre offre = offreRepository.findById(offreId)
-                .orElseThrow(() -> new RuntimeException("Offre not found"));
+                .orElseThrow(() -> new NoSuchElementException("Offre not found"));
 
         if (!profileApi.isAdvertiserActive(offre.getAdvertiserId())) {
             throw new IllegalStateException("Advertiser is not active");
@@ -80,15 +80,15 @@ public CampaignResponse activateCampaign(Long id) {
     Campaign campaign = campaignRepository.findById(id)
             .orElseThrow(() ->new NoSuchElementException("Offre not found"));
 
-    boolean alreadyActive = campaignRepository
-            .existsByOffre_IdAndStatusAndIdNot(
+    List<Campaign> activeCampaigns = campaignRepository
+            .findByOffre_IdAndStatusAndIdNot(
                     campaign.getOffre().getId(),
                     CampaignStatus.ACTIVE,
                     id);
 
-    if (alreadyActive) {
-        throw new IllegalStateException(
-                "Another active campaign already exists for this offer");
+    for (Campaign activeCampaign : activeCampaigns) {
+        activeCampaign.pause();
+        campaignRepository.save(activeCampaign);
     }
 
     campaign.activate();
@@ -108,7 +108,7 @@ public CampaignResponse activateCampaign(Long id) {
     @Transactional
     public CampaignResponse endCampaign(Long id) {
         Campaign campaign = campaignRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Campaign not found"));
+                .orElseThrow(() -> new NoSuchElementException("Campaign not found"));
 
         campaign.end();
 
