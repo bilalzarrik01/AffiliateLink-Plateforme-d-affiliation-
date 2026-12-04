@@ -47,6 +47,7 @@ class ProfileServiceTest {
         );
 
         assertEquals(ProfileStatus.PENDING, advertiser.getStatus());
+        assertEquals(0L, advertiser.getSecurityVersion());
     }
 
    
@@ -59,14 +60,14 @@ void shouldActivatePendingProfile() {
             "https://test.com"
     );
 
-    when(profileRepository.findById(1L))
+    when(profileRepository.findLockedById(1L))
             .thenReturn(Optional.of(advertiser));
 
     profileService.updateStatus(1L, ProfileStatus.ACTIVE);
 
     assertEquals(ProfileStatus.ACTIVE, advertiser.getStatus());
 
-    verify(profileRepository).findById(1L);
+    verify(profileRepository).findLockedById(1L);
     verify(profileRepository, never()).save(any());
 
     verify(applicationEventPublisher, never())
@@ -79,7 +80,7 @@ void shouldActivatePendingProfile() {
         Profile profile = mock(Profile.class);
         when(profile.getStatus()).thenReturn(ProfileStatus.ACTIVE);
         when(profile.getId()).thenReturn(3L);
-        when(profileRepository.findById(3L)).thenReturn(Optional.of(profile));
+        when(profileRepository.findLockedById(3L)).thenReturn(Optional.of(profile));
 
         profileService.updateStatus(3L, ProfileStatus.SUSPENDED);
 
@@ -96,7 +97,7 @@ void shouldActivatePendingProfile() {
                 "https://test.com"
         );
 
-        when(profileRepository.findById(2L))
+        when(profileRepository.findLockedById(2L))
                 .thenReturn(Optional.of(advertiser));
 
         assertThrows(
@@ -109,7 +110,7 @@ void shouldActivatePendingProfile() {
 
     @Test
     void shouldThrowExceptionWhenProfileDoesNotExist() {
-        when(profileRepository.findById(99L))
+        when(profileRepository.findLockedById(99L))
                 .thenReturn(Optional.empty());
 
         assertThrows(
@@ -118,5 +119,23 @@ void shouldActivatePendingProfile() {
         );
 
         verify(profileRepository, never()).save(any());
+    }
+
+    @Test
+    void incrementsSecurityVersionOnlyOnSuccessfulSuspensions() {
+        Advertiser advertiser = new Advertiser("version@example.test", "Example", "Tech", "https://example.test");
+
+        assertThrows(IllegalStateException.class, advertiser::suspend);
+        advertiser.activate();
+        assertEquals(0L, advertiser.getSecurityVersion());
+
+        advertiser.suspend();
+        assertEquals(1L, advertiser.getSecurityVersion());
+        assertThrows(IllegalStateException.class, advertiser::suspend);
+        advertiser.reactivate();
+        assertEquals(1L, advertiser.getSecurityVersion());
+
+        advertiser.suspend();
+        assertEquals(2L, advertiser.getSecurityVersion());
     }
 }

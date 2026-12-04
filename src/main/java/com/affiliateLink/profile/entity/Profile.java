@@ -28,6 +28,9 @@ public abstract class Profile {
     @Column(name ="created_at" , nullable=false , updatable =false)
     private LocalDateTime createdAt = LocalDateTime.now();
 
+    @Column(name = "security_version", nullable = false)
+    private long securityVersion = 0L;
+
     protected Profile() {
 }
 protected Profile(String email){
@@ -49,6 +52,10 @@ public LocalDateTime getCreatedAt() {
     return createdAt;
 }
 
+public long getSecurityVersion() {
+    return securityVersion;
+}
+
 
    public void activate(){
     if (status != ProfileStatus.PENDING) {
@@ -63,6 +70,7 @@ public LocalDateTime getCreatedAt() {
         throw new IllegalStateException("the acc must be activated to suspend !");
     }
     status = ProfileStatus.SUSPENDED ;
+    securityVersion++;
    }
    public void reactivate(){
     if(status != ProfileStatus.SUSPENDED){

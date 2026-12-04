@@ -29,7 +29,7 @@ public ProfileService(ProfileRepository profileRepository, ApplicationEventPubli
 
 @Transactional
     public void updateStatus(Long id, ProfileStatus newStatus) {
-        Profile profile = profileRepository.findById(id).orElseThrow(() -> new ProfileNotFoundException(id));
+        Profile profile = profileRepository.findLockedById(id).orElseThrow(() -> new ProfileNotFoundException(id));
         if (profile.getStatus() == ProfileStatus.PENDING && newStatus == ProfileStatus.ACTIVE) {
             profile.activate();
 

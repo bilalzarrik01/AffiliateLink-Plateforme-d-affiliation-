@@ -1,0 +1,644 @@
+{
+  "info": {
+    "name": "AffiliateLink",
+    "description": "API locale AffiliateLink. Le dossier Authentification contient l'inscription et la connexion. Les dossiers Profile, Offres, Campagnes et Administration contiennent les routes protégées. Les valeurs de démonstration sont fictives.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "noauth"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080",
+      "type": "string",
+      "description": "Adresse du serveur local, sans barre oblique finale."
+    },
+    {
+      "key": "advertiserEmail",
+      "value": "advertiser-postman@example.test",
+      "type": "string",
+      "description": "Changer pour chaque nouveau compte advertiser."
+    },
+    {
+      "key": "publisherEmail",
+      "value": "publisher-postman@example.test",
+      "type": "string",
+      "description": "Changer pour chaque nouveau compte publisher."
+    },
+    {
+      "key": "demoPassword",
+      "value": "example-only signup phrase",
+      "type": "string",
+      "description": "Exemple fictif pour les tests locaux. Ne pas utiliser de vrai mot de passe."
+    },
+    {
+      "key": "advertiserId",
+      "value": "1",
+      "type": "string",
+      "description": "Remplacé lors d’une inscription advertiser réussie."
+    },
+    {
+      "key": "publisherId",
+      "value": "1",
+      "type": "string",
+      "description": "Remplacé lors d’une inscription publisher réussie."
+    },
+    {
+      "key": "profileId",
+      "value": "1",
+      "type": "string",
+      "description": "ID du profil à gérer via les routes d’administration."
+    },
+    {
+      "key": "offreId",
+      "value": "1",
+      "type": "string",
+      "description": "ID de l’offre à remplacer selon les données locales."
+    },
+    {
+      "key": "campaignId",
+      "value": "1",
+      "type": "string",
+      "description": "ID de la campagne à remplacer selon les données locales."
+    }
+  ],
+  "item": [
+    {
+      "name": "Authentification",
+      "description": "Inscription et vérification des identifiants sans authentification préalable.",
+      "item": [
+        {
+          "name": "Inscrire un advertiser",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/register/advertiser",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "register",
+                "advertiser"
+              ]
+            },
+            "description": "Utiliser un email inédit. Réponse attendue : 201 avec profileId. Le profil démarre en PENDING.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"profile\": {\n    \"email\": \"{{advertiserEmail}}\",\n    \"companyName\": \"Example Company\",\n    \"sector\": \"Technology\",\n    \"website\": \"https://example.test\"\n  },\n  \"password\": \"{{demoPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "    const result = pm.response.json();",
+                  "    pm.collectionVariables.set(\"advertiserId\", String(result.profileId));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Inscrire un publisher",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/register/publisher",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "register",
+                "publisher"
+              ]
+            },
+            "description": "Utiliser un email inédit. Réponse attendue : 201 avec profileId. Le profil démarre en PENDING.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"profile\": {\n    \"email\": \"{{publisherEmail}}\",\n    \"firstName\": \"Sam\",\n    \"lastName\": \"Example\",\n    \"niche\": \"TECH\",\n    \"bio\": \"Contenu tech\",\n    \"country\": \"MA\"\n  },\n  \"password\": \"{{demoPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "    const result = pm.response.json();",
+                  "    pm.collectionVariables.set(\"publisherId\", String(result.profileId));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Se connecter",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Utiliser l'email et le mot de passe d'un profil de test ACTIVE. Pour un publisher, remplacer {{advertiserEmail}} par {{publisherEmail}}. Réponses attendues : 200 avec profileId et role, 401 si les identifiants sont refusés, 400 si la requête est invalide. La connexion ne crée ni session ni token.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{advertiserEmail}}\",\n  \"password\": \"{{demoPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Profile",
+      "description": "Routes protégées. Le login ALS-2 vérifie les identifiants sans émettre de session ni de token.",
+      "item": [
+        {
+          "name": "Lister les advertisers",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/advertisers",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "advertisers"
+              ]
+            },
+            "description": "Lister les profils advertiser."
+          },
+          "response": []
+        },
+        {
+          "name": "Consulter un advertiser",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/advertisers/{{advertiserId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "advertisers",
+                "{{advertiserId}}"
+              ]
+            },
+            "description": "Utilise la variable advertiserId."
+          },
+          "response": []
+        },
+        {
+          "name": "Lister les publishers",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/publishers",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "publishers"
+              ]
+            },
+            "description": "Lister les profils publisher."
+          },
+          "response": []
+        },
+        {
+          "name": "Consulter un publisher",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/publishers/{{publisherId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "publishers",
+                "{{publisherId}}"
+              ]
+            },
+            "description": "Utilise la variable publisherId."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Offres",
+      "description": "Routes protégées. Le login ALS-2 vérifie les identifiants sans émettre de session ni de token.",
+      "item": [
+        {
+          "name": "Lister, filtrer et trier les offres",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/offres?page=0&size=10&sort=title,asc",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "offres"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "0"
+                },
+                {
+                  "key": "size",
+                  "value": "10"
+                },
+                {
+                  "key": "sort",
+                  "value": "title,asc"
+                },
+                {
+                  "key": "advertiserId",
+                  "value": "{{advertiserId}}",
+                  "disabled": true
+                },
+                {
+                  "key": "niche",
+                  "value": "TECH",
+                  "disabled": true
+                },
+                {
+                  "key": "tag",
+                  "value": "tech",
+                  "disabled": true
+                },
+                {
+                  "key": "keyword",
+                  "value": "demo",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Activer les filtres souhaités dans Params. Les pages commencent à 0."
+          },
+          "response": []
+        },
+        {
+          "name": "Consulter une offre",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/offres/{{offreId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "offres",
+                "{{offreId}}"
+              ]
+            },
+            "description": "Utilise la variable offreId."
+          },
+          "response": []
+        },
+        {
+          "name": "Créer une offre",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/offres",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "offres"
+              ]
+            },
+            "description": "L’advertiser associé doit être actif.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"advertiserId\": {{advertiserId}},\n  \"title\": \"Offre de démonstration\",\n  \"description\": \"Description de test\",\n  \"landingUrl\": \"https://example.test/offre\",\n  \"niche\": \"TECH\",\n  \"tags\": [\n    \"tech\",\n    \"demo\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Modifier une offre",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/offres/{{offreId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "offres",
+                "{{offreId}}"
+              ]
+            },
+            "description": "Utilise la variable offreId.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Offre de démonstration\",\n  \"description\": \"Description de test\",\n  \"landingUrl\": \"https://example.test/offre\",\n  \"niche\": \"TECH\",\n  \"tags\": [\n    \"tech\",\n    \"demo\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Campagnes",
+      "description": "Routes protégées. Le login ALS-2 vérifie les identifiants sans émettre de session ni de token.",
+      "item": [
+        {
+          "name": "Lister les campagnes",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/campaigns",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "campaigns"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "ACTIVE",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Activer le filtre status dans Params si nécessaire."
+          },
+          "response": []
+        },
+        {
+          "name": "Créer une campagne pour une offre",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/offres/{{offreId}}/campaigns",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "offres",
+                "{{offreId}}",
+                "campaigns"
+              ]
+            },
+            "description": "Adapte les dates au moment du test. La date de fin doit suivre la date de début.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Campagne de démonstration\",\n  \"startDate\": \"2027-01-01\",\n  \"endDate\": \"2027-02-01\",\n  \"budget\": 1000,\n  \"payoutModel\": \"CPC\",\n  \"payoutValue\": 2.5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Activer une campagne",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/campaigns/{{campaignId}}/activate",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "campaigns",
+                "{{campaignId}}",
+                "activate"
+              ]
+            },
+            "description": "Utilise campaignId."
+          },
+          "response": []
+        },
+        {
+          "name": "Mettre une campagne en pause",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/campaigns/{{campaignId}}/pause",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "campaigns",
+                "{{campaignId}}",
+                "pause"
+              ]
+            },
+            "description": "Utilise campaignId."
+          },
+          "response": []
+        },
+        {
+          "name": "Terminer une campagne",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/campaigns/{{campaignId}}/end",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "campaigns",
+                "{{campaignId}}",
+                "end"
+              ]
+            },
+            "description": "Utilise campaignId."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Administration",
+      "description": "Routes protégées. Le login ALS-2 vérifie les identifiants sans émettre de session ni de token. Le rôle ADMIN est requis.",
+      "item": [
+        {
+          "name": "Activer ou réactiver un profil",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/profiles/{{profileId}}/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "profiles",
+                "{{profileId}}",
+                "status"
+              ]
+            },
+            "description": "Renseigner profileId. Transitions possibles vers ACTIVE : PENDING ou SUSPENDED.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"ACTIVE\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Suspendre un profil",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/profiles/{{profileId}}/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "profiles",
+                "{{profileId}}",
+                "status"
+              ]
+            },
+            "description": "Renseigner profileId. Transition ACTIVE vers SUSPENDED.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"SUSPENDED\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}
