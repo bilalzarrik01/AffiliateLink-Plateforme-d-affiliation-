@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.Duration;
+
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -29,6 +31,7 @@ import com.affiliatelink.profile.entity.ProfileStatus;
 import com.affiliatelink.profile.service.ProfileService;
 import com.affiliatelink.security.authorization.Role;
 import com.affiliatelink.security.entity.Credentials;
+import com.affiliatelink.security.jwt.JwtProperties;
 import com.affiliatelink.security.repository.CredentialsRepository;
 
 @SpringBootTest(properties = {
@@ -57,9 +60,19 @@ class AffiliatelinkApplicationTests {
     @Autowired
     PasswordEncoder passwordEncoder;
 
+    @Autowired
+    JwtProperties jwtProperties;
+
 	@Test
 	void contextLoads() {
 	}
+
+    @Test
+    void loadsJwtPropertiesFromApplicationConfiguration() {
+        assertEquals("affiliatelink", jwtProperties.issuer());
+        assertEquals("affiliatelink-api", jwtProperties.audience());
+        assertEquals(Duration.ofMinutes(5), jwtProperties.accessTtl());
+    }
 
     @Test
     @Transactional

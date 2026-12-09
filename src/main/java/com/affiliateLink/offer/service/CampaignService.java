@@ -43,6 +43,7 @@ public class CampaignService {
         Offre offre = offreRepository.findById(offreId)
                 .orElseThrow(() -> new NoSuchElementException("Offre not found"));
 
+        OfferOwnershipPolicy.requireOwner(offre.getAdvertiserId());
         if (!profileApi.isAdvertiserActive(offre.getAdvertiserId())) {
             throw new IllegalStateException("Advertiser is not active");
         }
@@ -64,12 +65,16 @@ public class CampaignService {
     @Transactional(readOnly = true)
 
     public List<CampaignResponse> getCampaigns(CampaignStatus status) {
+        Long advertiserId = OfferOwnershipPolicy.currentAdvertiserId();
         List<Campaign> campaigns;
-        if (status == null) {
+        if (advertiserId == null && status == null) {
             campaigns = campaignRepository.findAll();
-
-        } else {
+        } else if (advertiserId == null) {
             campaigns = campaignRepository.findByStatus(status);
+        } else if (status == null) {
+            campaigns = campaignRepository.findByOffre_AdvertiserId(advertiserId);
+        } else {
+            campaigns = campaignRepository.findByOffre_AdvertiserIdAndStatus(advertiserId, status);
         }
         return campaigns.stream().map(offreMapper::toCampaignResponse).toList();
 
@@ -80,6 +85,7 @@ public CampaignResponse activateCampaign(Long id) {
     Campaign campaign = campaignRepository.findById(id)
             .orElseThrow(() ->new NoSuchElementException("Offre not found"));
 
+    OfferOwnershipPolicy.requireOwner(campaign.getOffre().getAdvertiserId());
     List<Campaign> activeCampaigns = campaignRepository
             .findByOffre_IdAndStatusAndIdNot(
                     campaign.getOffre().getId(),
@@ -100,6 +106,7 @@ public CampaignResponse activateCampaign(Long id) {
         Campaign campaign = campaignRepository.findById(id)
                 .orElseThrow(() -> new NoSuchElementException("Campaign not found") );
 
+        OfferOwnershipPolicy.requireOwner(campaign.getOffre().getAdvertiserId());
         campaign.pause();
 
         return offreMapper.toCampaignResponse(campaignRepository.save(campaign));
@@ -110,6 +117,7 @@ public CampaignResponse activateCampaign(Long id) {
         Campaign campaign = campaignRepository.findById(id)
                 .orElseThrow(() -> new NoSuchElementException("Campaign not found"));
 
+        OfferOwnershipPolicy.requireOwner(campaign.getOffre().getAdvertiserId());
         campaign.end();
 
         return offreMapper.toCampaignResponse(campaignRepository.save(campaign));

@@ -40,6 +40,7 @@ public class OffreService {
 
     @Transactional
     public OffreResponse createOffre(CreateOffreRequest req) {
+        OfferOwnershipPolicy.requireOwner(req.advertiserId());
 
         if (!profileApi.isAdvertiserActive(req.advertiserId())) {
             throw new IllegalStateException("Advertiser is not active");
@@ -80,6 +81,7 @@ public OffreDetailResponse getOffreById(Long id) {
     Offre offre = offreRepository.findById(id)
             .orElseThrow(() -> new NoSuchElementException("Offre not found"));
 
+    OfferOwnershipPolicy.requireOwner(offre.getAdvertiserId());
     return offreMapper.toDetailResponse(offre);
 }
 
@@ -88,6 +90,7 @@ public OffreResponse updateOffre(Long id, UpdateOffreRequest req) {
     Offre offre = offreRepository.findById(id)
         .orElseThrow(() -> new NoSuchElementException("Offre not found"));
 
+    OfferOwnershipPolicy.requireOwner(offre.getAdvertiserId());
     offre.update(
         req.title(),
         req.description(),

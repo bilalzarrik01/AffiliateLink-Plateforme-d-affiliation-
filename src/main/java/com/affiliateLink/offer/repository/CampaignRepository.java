@@ -11,6 +11,8 @@ public interface CampaignRepository extends JpaRepository<Campaign , Long> {
     
     List<Campaign> findByStatus(CampaignStatus status);
 
+    List<Campaign> findByOffre_AdvertiserId(Long advertiserId);
+
     boolean existsByOffre_IdAndStatusAndIdNot(
         Long offreId,
         CampaignStatus status,

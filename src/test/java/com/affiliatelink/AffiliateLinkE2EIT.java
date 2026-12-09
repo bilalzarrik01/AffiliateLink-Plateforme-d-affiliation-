@@ -7,23 +7,34 @@ import static org.mockito.Mockito.doThrow;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
 import java.time.LocalDate;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -53,9 +64,14 @@ class AffiliateLinkE2EIT {
     private static final String PUBLISHER_REGISTRATION = "/api/auth/register/publisher";
     private static final String LOGIN = "/api/auth/login";
     private static final String TEST_PASSWORD = "integration-test-only phrase";
+    private static final String ADMIN_EMAIL = "bootstrap-admin@example.test";
+    private static final String ADMIN_PASSWORD = "integration-only admin phrase";
 
     @Container
     static final MySQLContainer<?> mysql = new MySQLContainer<>("mysql:8.4");
+
+    @TempDir
+    static Path jwtKeys;
 
     @Autowired
     private MockMvc mockMvc;
@@ -69,15 +85,29 @@ class AffiliateLinkE2EIT {
     @Autowired
     private PasswordEncoder passwordEncoder;
 
+    @Autowired
+    @Qualifier("adminBootstrap")
+    private ApplicationRunner adminBootstrap;
+
     @MockitoSpyBean
     private CredentialsRepository credentials;
 
     @DynamicPropertySource
-    static void configureDataSource(DynamicPropertyRegistry registry) {
+    static void configureDataSource(DynamicPropertyRegistry registry) throws Exception {
         registry.add("spring.datasource.url", mysql::getJdbcUrl);
         registry.add("spring.datasource.username", mysql::getUsername);
         registry.add("spring.datasource.password", mysql::getPassword);
         registry.add("spring.docker.compose.enabled", () -> "false");
+        registry.add("app.security.admin.email", () -> ADMIN_EMAIL);
+        registry.add("app.security.admin.password", () -> ADMIN_PASSWORD);
+
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(2048);
+        KeyPair keys = generator.generateKeyPair();
+        Path privateKey = writePem("private.pem", "PRIVATE KEY", keys.getPrivate().getEncoded());
+        Path publicKey = writePem("public.pem", "PUBLIC KEY", keys.getPublic().getEncoded());
+        registry.add("app.security.jwt.private-key-path", privateKey::toString);
+        registry.add("app.security.jwt.public-key-path", publicKey::toString);
     }
 
     @Test
@@ -98,7 +128,7 @@ class AffiliateLinkE2EIT {
         assertEncodedPassword(advertiserId);
 
         // Then
-        mockMvc.perform(get("/api/advertisers/{id}", advertiserId).with(user("advertiser-test").roles("ADVERTISER")))
+        mockMvc.perform(get("/api/advertisers/{id}", advertiserId).with(user("admin-test").roles("ADMIN")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(advertiserId))
                 .andExpect(jsonPath("$.email").value(email))
@@ -137,13 +167,13 @@ class AffiliateLinkE2EIT {
         // Given
         long advertiserId = createActiveAdvertiser();
         long offerId = createOffer(advertiserId, "Successive campaign offer", "TECH", "successive");
-        long firstCampaignId = createCampaign(offerId, "First campaign");
-        long secondCampaignId = createCampaign(offerId, "Second campaign");
+        long firstCampaignId = createCampaign(advertiserId, offerId, "First campaign");
+        long secondCampaignId = createCampaign(advertiserId, offerId, "Second campaign");
 
         // When
-        mockMvc.perform(patch("/api/campaigns/{id}/activate", firstCampaignId).with(user("advertiser-test").roles("ADVERTISER")).with(csrf()))
+        mockMvc.perform(patch("/api/campaigns/{id}/activate", firstCampaignId).with(user(Long.toString(advertiserId)).roles("ADVERTISER")))
                 .andExpect(status().isOk());
-        mockMvc.perform(patch("/api/campaigns/{id}/activate", secondCampaignId).with(user("advertiser-test").roles("ADVERTISER")).with(csrf()))
+        mockMvc.perform(patch("/api/campaigns/{id}/activate", secondCampaignId).with(user(Long.toString(advertiserId)).roles("ADVERTISER")))
                 .andExpect(status().isOk());
 
         // Then
@@ -191,10 +221,12 @@ class AffiliateLinkE2EIT {
         long advertiserId = createActiveAdvertiser();
         long firstOfferId = createOffer(advertiserId, "Suspension offer one", "TECH", "suspend-one");
         long secondOfferId = createOffer(advertiserId, "Suspension offer two", "FOOD", "suspend-two");
-        long firstCampaignId = createCampaign(firstOfferId, "Suspension campaign one");
-        long secondCampaignId = createCampaign(secondOfferId, "Suspension campaign two");
-        mockMvc.perform(patch("/api/campaigns/{id}/activate", firstCampaignId).with(user("advertiser-test").roles("ADVERTISER")).with(csrf())).andExpect(status().isOk());
-        mockMvc.perform(patch("/api/campaigns/{id}/activate", secondCampaignId).with(user("advertiser-test").roles("ADVERTISER")).with(csrf())).andExpect(status().isOk());
+        long firstCampaignId = createCampaign(advertiserId, firstOfferId, "Suspension campaign one");
+        long secondCampaignId = createCampaign(advertiserId, secondOfferId, "Suspension campaign two");
+        mockMvc.perform(patch("/api/campaigns/{id}/activate", firstCampaignId).with(user(Long.toString(advertiserId)).roles("ADVERTISER")))
+                .andExpect(status().isOk());
+        mockMvc.perform(patch("/api/campaigns/{id}/activate", secondCampaignId).with(user(Long.toString(advertiserId)).roles("ADVERTISER")))
+                .andExpect(status().isOk());
 
         // When
         mockMvc.perform(patch("/api/admin/profiles/{id}/status", advertiserId).with(user("admin-test").roles("ADMIN")).with(csrf())
@@ -278,29 +310,77 @@ class AffiliateLinkE2EIT {
         mockMvc.perform(post("/api/auth/register/admin")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(advertiserJson(email)))
-                .andExpect(status().isForbidden());
-        mockMvc.perform(get("/api/offres")).andExpect(status().isUnauthorized());
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/offres"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"))
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
 
         assertThat(jdbcTemplate.queryForObject("select count(*) from profile_profiles where email = ?",
                 Integer.class, email)).isZero();
     }
 
     @Test
-    void loginReturnsProfileIdAndRoleWithoutCreatingASession() throws Exception {
+    void loginIssuesAnAccessTokenThatProtectsApiRoutesAndStopsWorkingAfterSuspension() throws Exception {
         String email = uniqueEmail();
         long profileId = registerAdvertiser(email);
         setProfileStatus(profileId, "ACTIVE");
 
         MvcResult result = login(email, TEST_PASSWORD)
                 .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
                 .andExpect(jsonPath("$.profileId").value(profileId))
                 .andExpect(jsonPath("$.role").value("ADVERTISER"))
+                .andExpect(jsonPath("$.tokenType").value("Bearer"))
                 .andExpect(jsonPath("$.password").doesNotExist())
                 .andExpect(jsonPath("$.passwordHash").doesNotExist())
-                .andExpect(jsonPath("$.token").doesNotExist())
                 .andReturn();
 
         assertThat(result.getRequest().getSession(false)).isNull();
+        String accessToken = JsonPath.read(result.getResponse().getContentAsString(), "$.accessToken");
+        String bearer = "Bearer " + accessToken;
+        mockMvc.perform(get("/api/offres").header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/advertisers/{id}", profileId).header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/advertisers").header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.status").value(403));
+
+        long otherAdvertiser = createActiveAdvertiser();
+        long otherOffer = createOffer(otherAdvertiser, "Other advertiser offer", "TECH", "other");
+        long otherCampaign = createCampaign(otherAdvertiser, otherOffer, "Other advertiser campaign");
+        mockMvc.perform(patch("/api/campaigns/{id}/activate", otherCampaign).header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.status").value(403));
+        assertThat(campaignStatus(otherCampaign)).isEqualTo(CampaignStatus.DRAFT);
+
+        setProfileStatus(profileId, "SUSPENDED");
+        mockMvc.perform(get("/api/offres").header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isUnauthorized());
+        setProfileStatus(profileId, "ACTIVE");
+        mockMvc.perform(get("/api/offres").header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void bootstrapsAdminOnceAndAllowsTheAdminToReadTheDirectory() throws Exception {
+        MvcResult result = login(ADMIN_EMAIL, ADMIN_PASSWORD)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.role").value("ADMIN"))
+                .andReturn();
+        long adminId = responseProfileId(result);
+        String originalHash = credentials.findById(adminId).orElseThrow().getPasswordHash();
+        assertThat(originalHash.startsWith("{argon2id}$argon2id$")).isTrue();
+        assertThat(passwordEncoder.matches(ADMIN_PASSWORD, originalHash)).isTrue();
+
+        adminBootstrap.run(new DefaultApplicationArguments());
+        String hashAfterRestart = credentials.findById(adminId).orElseThrow().getPasswordHash();
+        assertThat(originalHash.equals(hashAfterRestart)).isTrue();
+
+        String token = JsonPath.read(result.getResponse().getContentAsString(), "$.accessToken");
+        mockMvc.perform(get("/api/advertisers").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk());
     }
 
     @Test
@@ -376,18 +456,19 @@ class AffiliateLinkE2EIT {
         String body = """
                 {"advertiserId":%d,"title":"%s","description":"E2E description","landingUrl":"https://example.com/%s","niche":"%s","tags":["%s"]}
                 """.formatted(advertiserId, title, tag, niche, tag);
-        return responseId(mockMvc.perform(post("/api/offres").with(user("advertiser-test").roles("ADVERTISER")).with(csrf())
+        return responseId(mockMvc.perform(post("/api/offres").with(user(Long.toString(advertiserId)).roles("ADVERTISER"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isCreated())
                 .andReturn());
     }
 
-    private long createCampaign(long offerId, String name) throws Exception {
+    private long createCampaign(long advertiserId, long offerId, String name) throws Exception {
         String body = """
                 {"name":"%s","startDate":"%s","endDate":"%s","budget":1000.00,"payoutModel":"CPC","payoutValue":2.50}
                 """.formatted(name, LocalDate.now().minusDays(1), LocalDate.now().plusDays(30));
-        return responseId(mockMvc.perform(post("/api/offres/{id}/campaigns", offerId).with(user("advertiser-test").roles("ADVERTISER")).with(csrf())
+        return responseId(mockMvc.perform(post("/api/offres/{id}/campaigns", offerId)
+                        .with(user(Long.toString(advertiserId)).roles("ADVERTISER"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isCreated())
@@ -395,7 +476,7 @@ class AffiliateLinkE2EIT {
     }
 
     private CampaignStatus campaignStatus(long campaignId) throws Exception {
-        String response = mockMvc.perform(get("/api/campaigns").with(user("advertiser-test").roles("ADVERTISER")))
+        String response = mockMvc.perform(get("/api/campaigns").with(user("admin-test").roles("ADMIN")))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         List<Map<String, Object>> campaigns = JsonPath.read(response, "$[*]");
@@ -438,5 +519,11 @@ class AffiliateLinkE2EIT {
 
     private static String uniqueEmail() {
         return "e2e-" + UUID.randomUUID() + "@example.com";
+    }
+
+    private static Path writePem(String filename, String type, byte[] bytes) throws Exception {
+        String encoded = Base64.getMimeEncoder(64, new byte[] {'\n'}).encodeToString(bytes);
+        String pem = "-----BEGIN " + type + "-----\n" + encoded + "\n-----END " + type + "-----\n";
+        return Files.writeString(jwtKeys.resolve(filename), pem);
     }
 }

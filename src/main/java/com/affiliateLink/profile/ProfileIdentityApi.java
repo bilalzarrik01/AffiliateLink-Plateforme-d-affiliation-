@@ -13,6 +13,8 @@ public interface ProfileIdentityApi {
      */
     Long provisionAdmin(String email);
 
+    Long provisionActiveAdmin(String email);
+
     Optional<ProfileIdentity> findByEmail(String email);
 
     Optional<ProfileIdentity> findById(Long profileId);

@@ -3,6 +3,7 @@ package com.affiliatelink.security.authentication;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -26,6 +27,7 @@ import com.affiliatelink.profile.ProfileIdentity;
 import com.affiliatelink.profile.ProfileIdentityApi;
 import com.affiliatelink.profile.ProfileKind;
 import com.affiliatelink.security.authorization.Role;
+import com.affiliatelink.security.jwt.JwtTokenService;
 
 @ExtendWith(MockitoExtension.class)
 class LoginServiceTest {
@@ -39,18 +41,23 @@ class LoginServiceTest {
     @Mock
     private ProfileIdentityApi profiles;
 
+    @Mock
+    private JwtTokenService tokens;
+
     @InjectMocks
     private LoginService loginService;
 
     @Test
-    void authenticatesTheRequestAndReturnsProfileIdAndRole() {
+    void authenticatesTheRequestAndReturnsAnAccessToken() {
         Authentication request = UsernamePasswordAuthenticationToken.unauthenticated("LOGIN@EXAMPLE.TEST", PASSWORD);
         when(authenticationManager.authenticate(request)).thenReturn(authenticatedUser());
-        when(profiles.findByEmail(EMAIL)).thenReturn(Optional.of(new ProfileIdentity(7L, ProfileKind.PUBLISHER, true, 0)));
+        when(profiles.findByEmail(EMAIL)).thenReturn(Optional.of(new ProfileIdentity(7L, ProfileKind.PUBLISHER, true, 2)));
+        when(tokens.issueAccessToken(7L, Role.PUBLISHER, 2)).thenReturn("test-access-token");
 
         LoginResult result = loginService.login("LOGIN@EXAMPLE.TEST", PASSWORD);
 
-        assertThat(result).isEqualTo(new LoginResult(7L, Role.PUBLISHER));
+        assertThat(result).isEqualTo(new LoginResult(7L, Role.PUBLISHER, "test-access-token", "Bearer"));
+        verify(tokens).issueAccessToken(7L, Role.PUBLISHER, 2);
     }
 
     @Test
@@ -66,6 +73,7 @@ class LoginServiceTest {
                     .hasMessage("Invalid credentials");
         }
         verifyNoInteractions(profiles);
+        verifyNoInteractions(tokens);
     }
 
     @Test

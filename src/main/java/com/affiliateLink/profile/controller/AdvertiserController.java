@@ -30,7 +30,6 @@ public class AdvertiserController {
     }
 
     @GetMapping 
-    @ResponseStatus
     public List<AdvertiserResponse> getAllAdvertiser(){
         return advertiserService.findAll();       
 

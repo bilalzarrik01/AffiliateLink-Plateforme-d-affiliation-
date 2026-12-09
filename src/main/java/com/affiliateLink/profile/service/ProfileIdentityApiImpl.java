@@ -55,10 +55,22 @@ class ProfileIdentityApiImpl implements ProfileIdentityApi {
     @Override
     @Transactional
     public Long provisionAdmin(String email) {
+        return profileRepository.save(newAdminProfile(email)).getId();
+    }
+
+    @Override
+    @Transactional
+    public Long provisionActiveAdmin(String email) {
+        AdminProfile profile = newAdminProfile(email);
+        profile.activate();
+        return profileRepository.save(profile).getId();
+    }
+
+    private AdminProfile newAdminProfile(String email) {
         if (profileRepository.existsByEmail(email)) {
             throw new EmailAlreadyExistsException("Email already exists");
         }
-        return profileRepository.save(new AdminProfile(email)).getId();
+        return new AdminProfile(email);
     }
 
     @Override

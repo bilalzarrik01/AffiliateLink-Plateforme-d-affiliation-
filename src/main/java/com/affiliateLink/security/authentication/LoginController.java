@@ -1,7 +1,9 @@
 package com.affiliatelink.security.authentication;
 
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -21,8 +23,9 @@ class LoginController {
     }
 
     @PostMapping("/api/auth/login")
-    public LoginResult login(@Valid @RequestBody LoginRequest request) {
-        return loginService.login(request.email(), request.password());
+    public ResponseEntity<LoginResult> login(@Valid @RequestBody LoginRequest request) {
+        LoginResult result = loginService.login(request.email(), request.password());
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(result);
     }
 
     @ExceptionHandler(BadCredentialsException.class)

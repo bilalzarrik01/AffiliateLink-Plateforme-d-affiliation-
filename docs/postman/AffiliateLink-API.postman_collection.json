@@ -5,7 +5,14 @@
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
-    "type": "noauth"
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{accessToken}}",
+        "type": "string"
+      }
+    ]
   },
   "variable": [
     {
@@ -13,6 +20,12 @@
       "value": "http://localhost:8080",
       "type": "string",
       "description": "Adresse du serveur local, sans barre oblique finale."
+    },
+    {
+      "key": "accessToken",
+      "value": "",
+      "type": "string",
+      "description": "Coller le JWT obtenu au login dans la valeur locale de la variable."
     },
     {
       "key": "advertiserEmail",
@@ -66,7 +79,10 @@
   "item": [
     {
       "name": "Authentification",
-      "description": "Inscription et vérification des identifiants sans authentification préalable.",
+      "description": "Inscription publique et connexion. Le login renvoie un JWT d'accès pour un profil ACTIVE.",
+      "auth": {
+        "type": "noauth"
+      },
       "item": [
         {
           "name": "Inscrire un advertiser",
@@ -187,7 +203,7 @@
                 "login"
               ]
             },
-            "description": "Utiliser l'email et le mot de passe d'un profil de test ACTIVE. Pour un publisher, remplacer {{advertiserEmail}} par {{publisherEmail}}. Réponses attendues : 200 avec profileId et role, 401 si les identifiants sont refusés, 400 si la requête est invalide. La connexion ne crée ni session ni token.",
+            "description": "Utiliser l'email et le mot de passe d'un profil de test ACTIVE. Pour un publisher, remplacer {{advertiserEmail}} par {{publisherEmail}}. Le login renvoie 200 avec profileId, role, accessToken et tokenType. Copier accessToken dans la valeur locale de la variable accessToken. Identifiants refusés : 401. Requête invalide : 400.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"email\": \"{{advertiserEmail}}\",\n  \"password\": \"{{demoPassword}}\"\n}",
@@ -204,7 +220,7 @@
     },
     {
       "name": "Profile",
-      "description": "Routes protégées. Le login ALS-2 vérifie les identifiants sans émettre de session ni de token.",
+      "description": "Les annuaires sont réservés à ADMIN. Un profil peut consulter sa fiche individuelle.",
       "item": [
         {
           "name": "Lister les advertisers",
@@ -288,7 +304,7 @@
     },
     {
       "name": "Offres",
-      "description": "Routes protégées. Le login ALS-2 vérifie les identifiants sans émettre de session ni de token.",
+      "description": "Le catalogue est accessible aux profils connectés. Une offre est créée par son advertiser. Les détails et les modifications sont réservés à son propriétaire et à ADMIN.",
       "item": [
         {
           "name": "Lister, filtrer et trier les offres",
@@ -434,7 +450,7 @@
     },
     {
       "name": "Campagnes",
-      "description": "Routes protégées. Le login ALS-2 vérifie les identifiants sans émettre de session ni de token.",
+      "description": "Chaque advertiser accède aux campagnes de ses offres. ADMIN accède à toutes les campagnes.",
       "item": [
         {
           "name": "Lister les campagnes",
@@ -564,7 +580,7 @@
     },
     {
       "name": "Administration",
-      "description": "Routes protégées. Le login ALS-2 vérifie les identifiants sans émettre de session ni de token. Le rôle ADMIN est requis.",
+      "description": "Le rôle ADMIN est requis.",
       "item": [
         {
           "name": "Activer ou réactiver un profil",
