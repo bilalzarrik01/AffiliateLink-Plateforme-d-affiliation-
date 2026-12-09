@@ -14,8 +14,8 @@ import jakarta.validation.Valid;
 @RestController
 class AuthController {
 
-//    static final String REGISTER_ADVERTISER = "/api/auth/register/advertiser";
-//    static final String REGISTER_PUBLISHER = "/api/auth/register/publisher";
+    static final String REGISTER_ADVERTISER = "/api/auth/register/advertiser";
+    static final String REGISTER_PUBLISHER = "/api/auth/register/publisher";
 
     private final AuthService authService;
 
@@ -23,13 +23,13 @@ class AuthController {
         this.authService = authService;
     }
 
-    @PostMapping("/api/auth/register/advertiser")
+    @PostMapping(REGISTER_ADVERTISER)
     @ResponseStatus(HttpStatus.CREATED)
     public RegistrationResponse registerAdvertiser(@Valid @RequestBody RegisterAdvertiserRequest request) {
         return authService.registerAdvertiser(request);
     }
 
-    @PostMapping("/api/auth/register/publisher")
+    @PostMapping(REGISTER_PUBLISHER)
     @ResponseStatus(HttpStatus.CREATED)
     public RegistrationResponse registerPublisher(@Valid @RequestBody RegisterPublisherRequest request) {
         return authService.registerPublisher(request);
