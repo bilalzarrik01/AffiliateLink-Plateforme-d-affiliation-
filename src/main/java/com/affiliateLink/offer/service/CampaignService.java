@@ -4,6 +4,7 @@ package com.affiliatelink.offer.service;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.affiliatelink.offer.CampaignApi;
 import com.affiliatelink.offer.dto.CreateCampaignRequest;
 import com.affiliatelink.offer.dto.CampaignResponse;
 import com.affiliatelink.offer.entity.Campaign;
@@ -18,7 +19,7 @@ import java.util.NoSuchElementException;
 import com.affiliatelink.offer.entity.CampaignStatus;
 
 @Service
-public class CampaignService {
+public class CampaignService implements CampaignApi {
 
     private final CampaignRepository campaignRepository;
     private final OffreRepository offreRepository;
@@ -35,6 +36,14 @@ public class CampaignService {
         this.offreRepository = offreRepository;
         this.offreMapper = offreMapper;
         this.profileApi = profileApi;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public boolean isCampaignActive(Long campaignId) {
+        Campaign campaign = campaignRepository.findById(campaignId)
+                .orElseThrow(() -> new NoSuchElementException("Campaign not found"));
+        return campaign.getStatus() == CampaignStatus.ACTIVE;
     }
 
     @Transactional
