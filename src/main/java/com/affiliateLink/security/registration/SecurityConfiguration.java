@@ -103,6 +103,7 @@ class SecurityConfiguration {
             auth.requestMatchers(HttpMethod.GET, "/api/offres/{id}", "/api/campaigns").hasAnyRole("ADVERTISER", "ADMIN");
             auth.requestMatchers(HttpMethod.PUT, "/api/offres/{id}").hasAnyRole("ADVERTISER", "ADMIN");
             auth.requestMatchers(HttpMethod.POST, "/api/offres/{id}/campaigns").hasAnyRole("ADVERTISER", "ADMIN");
+            auth.requestMatchers(HttpMethod.POST, "/api/v1/campaigns/{id}/participations").hasRole("PUBLISHER");
             auth.requestMatchers(HttpMethod.PATCH, "/api/campaigns/{id}/activate", "/api/campaigns/{id}/pause",
                     "/api/campaigns/{id}/end").hasAnyRole("ADVERTISER", "ADMIN");
             auth.anyRequest().denyAll();

@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "AffiliateLink",
-    "description": "API locale AffiliateLink. Le dossier Authentification contient l'inscription et la connexion. Les dossiers Profile, Offres, Campagnes et Administration contiennent les routes protégées. Les valeurs de démonstration sont fictives.",
+    "description": "API locale AffiliateLink. Le dossier Authentification contient l'inscription et la connexion. Les dossiers Profile, Offres, Campagnes, Affiliate et Administration contiennent les routes protégées. Les valeurs de démonstration sont fictives.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -573,6 +573,33 @@
               ]
             },
             "description": "Utilise campaignId."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Affiliate",
+      "item": [
+        {
+          "name": "Rejoindre une campagne",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/campaigns/{{campaignId}}/participations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "campaigns",
+                "{{campaignId}}",
+                "participations"
+              ]
+            },
+            "description": "Renseigner campaignId avec l'ID d'une campagne ACTIVE et accessToken avec le JWT d'un publisher ACTIVE. Envoyer la requête sans body. La première participation renvoie 201 avec trackingCode et trackingUrl. Un doublon renvoie 409."
           },
           "response": []
         }
