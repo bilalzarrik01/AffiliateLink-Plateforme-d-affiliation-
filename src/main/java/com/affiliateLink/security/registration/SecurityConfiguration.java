@@ -1,13 +1,11 @@
 package com.affiliatelink.security.registration;
 
-import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Lazy;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -22,15 +20,15 @@ import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.crypto.argon2.Argon2PasswordEncoder;
 import org.springframework.security.crypto.password.DelegatingPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.security.oauth2.jwt.JwtDecoder;
-import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.AnonymousAuthenticationFilter;
 import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
 
 import com.affiliatelink.security.authorization.Role;
 import com.affiliatelink.security.jwt.JwtProperties;
+import com.affiliatelink.security.jwt.JwtTokenService;
 
 import jakarta.servlet.DispatcherType;
 import tools.jackson.databind.ObjectMapper;
@@ -74,21 +72,12 @@ class SecurityConfiguration {
 
     @Bean
     @Order(2)
-    SecurityFilterChain securityFilterChain(HttpSecurity http, @Lazy JwtDecoder decoder, ObjectMapper mapper)
+    SecurityFilterChain securityFilterChain(HttpSecurity http, JwtTokenService tokens, ObjectMapper mapper)
             throws Exception {
         configureStateless(http);
         SecurityProblemHandler problems = new SecurityProblemHandler(mapper);
-        JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
-        converter.setJwtGrantedAuthoritiesConverter(jwt -> {
-            Role role = Role.valueOf(jwt.getClaimAsString("role"));
-            return List.of(role.authority());
-        });
-
         http.exceptionHandling(exceptions -> exceptions.authenticationEntryPoint(problems).accessDeniedHandler(problems));
-        http.oauth2ResourceServer(resourceServer -> resourceServer
-                .authenticationEntryPoint(problems)
-                .accessDeniedHandler(problems)
-                .jwt(jwt -> jwt.decoder(decoder).jwtAuthenticationConverter(converter)));
+        http.addFilterBefore(new JwtAuthenticationFilter(tokens, problems), AnonymousAuthenticationFilter.class);
 
         http.authorizeHttpRequests(auth -> {
             auth.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll();

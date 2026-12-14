@@ -5,12 +5,26 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.KeyPair;
 import java.time.Duration;
+import java.util.Base64;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.DisabledException;
@@ -18,6 +32,9 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -33,6 +50,9 @@ import com.affiliatelink.security.authorization.Role;
 import com.affiliatelink.security.entity.Credentials;
 import com.affiliatelink.security.jwt.JwtProperties;
 import com.affiliatelink.security.repository.CredentialsRepository;
+import com.jayway.jsonpath.JsonPath;
+
+import io.jsonwebtoken.Jwts;
 
 @SpringBootTest(properties = {
 		"spring.datasource.url=jdbc:h2:mem:affiliatelink-test;MODE=MySQL",
@@ -41,9 +61,25 @@ import com.affiliatelink.security.repository.CredentialsRepository;
 		"spring.jpa.hibernate.ddl-auto=create-drop",
 		"spring.flyway.enabled=false"
 })
+@AutoConfigureMockMvc
 class AffiliatelinkApplicationTests {
 
     private static final String TEST_PASSWORD = "integration-only login phrase";
+
+    @TempDir
+    static Path jwtKeys;
+
+    @DynamicPropertySource
+    static void configureJwtKeys(DynamicPropertyRegistry registry) throws IOException {
+        KeyPair keys = Jwts.SIG.RS256.keyPair().build();
+        Path privateKey = writePem("private.pem", "PRIVATE KEY", keys.getPrivate().getEncoded());
+        Path publicKey = writePem("public.pem", "PUBLIC KEY", keys.getPublic().getEncoded());
+        registry.add("app.security.jwt.private-key-path", privateKey::toString);
+        registry.add("app.security.jwt.public-key-path", publicKey::toString);
+    }
+
+    @Autowired
+    MockMvc mvc;
 
     @Autowired
     ProfileIdentityApi identities;
@@ -72,6 +108,39 @@ class AffiliatelinkApplicationTests {
         assertEquals("affiliatelink", jwtProperties.issuer());
         assertEquals("affiliatelink-api", jwtProperties.audience());
         assertEquals(Duration.ofMinutes(5), jwtProperties.accessTtl());
+    }
+
+    @Test
+    @Transactional
+    void loginTokenAllowsTheProfileOwnerAndIsRejectedAfterReactivation() throws Exception {
+        String email = "bearer-login@example.test";
+        Long profileId = registerAdvertiserWithCredentials(email);
+        profiles.updateStatus(profileId, ProfileStatus.ACTIVE);
+
+        String response = mvc.perform(post("/api/auth/login")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer ignored-on-public-login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"%s","password":"%s"}
+                                """.formatted(email, TEST_PASSWORD)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.role").value("ADVERTISER"))
+                .andReturn().getResponse().getContentAsString();
+        String bearer = "Bearer " + JsonPath.read(response, "$.accessToken");
+
+        mvc.perform(get("/api/advertisers/{id}", profileId).header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/advertisers").header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/advertisers/{id}", profileId))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"));
+
+        profiles.updateStatus(profileId, ProfileStatus.SUSPENDED);
+        profiles.updateStatus(profileId, ProfileStatus.ACTIVE);
+        mvc.perform(get("/api/advertisers/{id}", profileId).header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer error=\"invalid_token\""));
     }
 
     @Test
@@ -171,5 +240,11 @@ class AffiliatelinkApplicationTests {
         String hash = passwordEncoder.encode(TEST_PASSWORD);
         credentials.saveAndFlush(new Credentials(profileId, hash));
         return profileId;
+    }
+
+    private static Path writePem(String file, String type, byte[] key) throws IOException {
+        String encoded = Base64.getMimeEncoder(64, new byte[] {'\n'}).encodeToString(key);
+        return Files.writeString(jwtKeys.resolve(file), "-----BEGIN " + type + "-----\n" + encoded
+                + "\n-----END " + type + "-----\n");
     }
 }

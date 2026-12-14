@@ -2,11 +2,13 @@ package com.affiliatelink.profile.controller;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -28,6 +30,17 @@ class PublisherControllerTest {
 
     @MockitoBean
     private PublisherService publisherService;
+
+    @Test
+    void shouldListPublishersAndReturn200() throws Exception {
+        when(publisherService.getAllPublishers()).thenReturn(List.of(new PublisherResponse(
+                1L, "publisher@example.com", "Jane", "Doe", Niche.TECH, "Bio", "MA",
+                ProfileStatus.ACTIVE, LocalDateTime.now())));
+
+        mockMvc.perform(get("/api/publishers"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(1));
+    }
 
     @Test
     void shouldCreatePublisherAndReturn201() throws Exception {
