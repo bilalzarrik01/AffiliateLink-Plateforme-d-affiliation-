@@ -2,6 +2,7 @@ package com.affiliatelink.affiliate.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -14,6 +15,7 @@ import java.net.URI;
 import java.time.LocalDate;
 import java.util.HexFormat;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -33,13 +35,19 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import com.affiliatelink.affiliate.dto.ConversionRequest;
+import com.affiliatelink.affiliate.dto.ConversionResponse;
 import com.affiliatelink.affiliate.entity.Click;
+import com.affiliatelink.affiliate.entity.ConversionType;
+import com.affiliatelink.affiliate.service.ConversionService;
+import com.affiliatelink.affiliate.service.ConversionService.Declaration;
 import com.affiliatelink.affiliate.entity.Participation;
 import com.affiliatelink.affiliate.repository.ClickRepository;
 import com.affiliatelink.affiliate.repository.ParticipationRepository;
@@ -71,6 +79,9 @@ class TrackingIT {
 
     @Autowired
     private TrackingService trackingService;
+
+    @Autowired
+    private ConversionService conversionService;
 
     @Autowired
     private ParticipationRepository participations;
@@ -203,10 +214,51 @@ class TrackingIT {
         }
     }
 
+    @Test
+    void concurrentDeclarationsReturnTheSameConversion() throws Exception {
+        Participation participation = createParticipation(true, true, PayoutModel.CPL);
+        UUID clickId = readClickId(openLink(participation));
+        ConversionRequest request = new ConversionRequest(clickId, "order-" + clickId, ConversionType.REGISTRATION);
+        ExecutorService threads = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+
+        try {
+            Callable<Declaration> declare = () -> {
+                ready.countDown();
+                assertThat(start.await(5, TimeUnit.SECONDS)).isTrue();
+                return conversionService.declareConversion(1L, request);
+            };
+            Future<Declaration> first = threads.submit(declare);
+            Future<Declaration> second = threads.submit(declare);
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+
+            Declaration firstResult = first.get(10, TimeUnit.SECONDS);
+            Declaration secondResult = second.get(10, TimeUnit.SECONDS);
+            assertThat(firstResult.created()).isNotEqualTo(secondResult.created());
+            ConversionResponse saved = firstResult.conversion();
+            assertThat(secondResult.conversion()).isEqualTo(saved);
+            assertThat(saved.clickId()).isEqualTo(clickId);
+            assertThat(saved.orderNumber()).isEqualTo(request.orderNumber());
+        } finally {
+            threads.shutdownNow();
+        }
+
+        ConversionRequest conflicting = new ConversionRequest(clickId, request.orderNumber(), ConversionType.SALE);
+        assertThatThrownBy(() -> conversionService.declareConversion(1L, conflicting))
+                .isInstanceOfSatisfying(ResponseStatusException.class,
+                        error -> assertThat(error.getStatusCode().value()).isEqualTo(409));
+    }
+
     private Participation createParticipation(boolean campaignActive, boolean participationActive) {
+        return createParticipation(campaignActive, participationActive, PayoutModel.CPC);
+    }
+
+    private Participation createParticipation(boolean campaignActive, boolean participationActive, PayoutModel payoutModel) {
         Offre offer = offers.save(new Offre(1L, "Tracking offer", "Test offer", LANDING, Niche.TECH));
         Campaign campaign = new Campaign("Tracking campaign", LocalDate.now(), LocalDate.now().plusDays(1),
-                new BigDecimal("100.00"), PayoutModel.CPC, new BigDecimal("1.00"), offer);
+                new BigDecimal("100.00"), payoutModel, new BigDecimal("1.00"), offer);
         campaign.activate();
         if (!campaignActive) {
             campaign.pause();

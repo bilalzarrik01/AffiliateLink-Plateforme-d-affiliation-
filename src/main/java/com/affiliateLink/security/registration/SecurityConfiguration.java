@@ -89,7 +89,7 @@ class SecurityConfiguration {
             auth.requestMatchers(HttpMethod.GET, "/api/publishers/{id}")
                     .access((user, context) -> profileAccess(user, context, Role.PUBLISHER));
             auth.requestMatchers(HttpMethod.GET, "/api/offres").authenticated();
-            auth.requestMatchers(HttpMethod.POST, "/api/offres").hasRole("ADVERTISER");
+            auth.requestMatchers(HttpMethod.POST, "/api/offres", "/api/conversions/postback").hasRole("ADVERTISER");
             auth.requestMatchers(HttpMethod.GET, "/api/offres/{id}", "/api/campaigns").hasAnyRole("ADVERTISER", "ADMIN");
             auth.requestMatchers(HttpMethod.PUT, "/api/offres/{id}").hasAnyRole("ADVERTISER", "ADMIN");
             auth.requestMatchers(HttpMethod.POST, "/api/offres/{id}/campaigns").hasAnyRole("ADVERTISER", "ADMIN");

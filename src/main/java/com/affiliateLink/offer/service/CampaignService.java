@@ -57,6 +57,19 @@ public class CampaignService implements CampaignApi {
         return Optional.of(campaign.getOffre().getLandingUrl());
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<ConversionTerms> findConversionTerms(Long campaignId) {
+        return campaignRepository.findById(campaignId).map(campaign -> {
+            ConversionKind kind = switch (campaign.getPayoutModel()) {
+                case CPL -> ConversionKind.REGISTRATION;
+                case CPA_FIXED, CPA_PERCENT -> ConversionKind.SALE;
+                case CPC -> ConversionKind.NONE;
+            };
+            return new ConversionTerms(campaign.getOffre().getAdvertiserId(), kind);
+        });
+    }
+
     @Transactional
     public CampaignResponse createCampaign(Long offreId, CreateCampaignRequest req) {
 

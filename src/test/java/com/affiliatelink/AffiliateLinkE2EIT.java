@@ -18,6 +18,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Base64;
 import java.util.List;
@@ -46,11 +48,17 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import com.affiliatelink.affiliate.entity.Click;
+import com.affiliatelink.affiliate.entity.Participation;
+import com.affiliatelink.affiliate.repository.ClickRepository;
+import com.affiliatelink.affiliate.repository.ParticipationRepository;
 import com.affiliatelink.offer.entity.CampaignStatus;
+import com.affiliatelink.offer.entity.PayoutModel;
 import com.affiliatelink.profile.ProfileSuspended;
 import com.affiliatelink.security.repository.CredentialsRepository;
 
@@ -63,6 +71,7 @@ class AffiliateLinkE2EIT {
     private static final String ADVERTISER_REGISTRATION = "/api/auth/register/advertiser";
     private static final String PUBLISHER_REGISTRATION = "/api/auth/register/publisher";
     private static final String LOGIN = "/api/auth/login";
+    private static final String POSTBACK = "/api/conversions/postback";
     private static final String TEST_PASSWORD = "integration-test-only phrase";
     private static final String ADMIN_EMAIL = "bootstrap-admin@example.test";
     private static final String ADMIN_PASSWORD = "integration-only admin phrase";
@@ -78,6 +87,12 @@ class AffiliateLinkE2EIT {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private ParticipationRepository participations;
+
+    @Autowired
+    private ClickRepository clicks;
 
     @Autowired
     private ApplicationEvents applicationEvents;
@@ -410,6 +425,109 @@ class AffiliateLinkE2EIT {
                 .andExpect(jsonPath("$.detail").value("Request validation failed"));
     }
 
+    @Test
+    void advertiserDeclaresSaleAndReplaysItWithoutCreatingAnotherConversion() throws Exception {
+        String email = uniqueEmail();
+        long advertiserId = registerAdvertiser(email);
+        setProfileStatus(advertiserId, "ACTIVE");
+        String bearer = bearerToken(email);
+        UUID clickId = createPostbackClick(advertiserId, PayoutModel.CPA_FIXED, Instant.now());
+        String body = conversionJson(clickId, "CMD-1001", "SALE");
+
+        MvcResult created = mockMvc.perform(postback(body).header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.clickId").value(clickId.toString()))
+                .andExpect(jsonPath("$.advertiserId").value(advertiserId))
+                .andExpect(jsonPath("$.orderNumber").value("CMD-1001"))
+                .andExpect(jsonPath("$.type").value("SALE"))
+                .andReturn();
+
+        mockMvc.perform(postback(body).header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isOk())
+                .andExpect(content().json(created.getResponse().getContentAsString()));
+
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM affiliate_conversions WHERE advertiser_id = ? AND order_id = ?
+                """, Integer.class, advertiserId, "CMD-1001")).isEqualTo(1);
+
+        assertPostbackProblem(conversionJson(clickId, "CMD-1001", "REGISTRATION"), bearer, 409);
+    }
+
+    @Test
+    void postbackEnforcesAuthenticationRoleOwnershipAndValidation() throws Exception {
+        String email = uniqueEmail();
+        long advertiserId = registerAdvertiser(email);
+        setProfileStatus(advertiserId, "ACTIVE");
+        String bearer = bearerToken(email);
+
+        long otherAdvertiserId = createActiveAdvertiser();
+        UUID otherClick = createPostbackClick(otherAdvertiserId, PayoutModel.CPA_FIXED, Instant.now());
+        String body = conversionJson(otherClick, "OTHER-ORDER", "SALE");
+
+        mockMvc.perform(postback(body))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"))
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(401));
+
+        assertPostbackProblem(body, bearer, 403);
+        mockMvc.perform(postback(body).with(user("2").roles("PUBLISHER")))
+                .andExpect(status().isForbidden())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(403));
+
+        assertPostbackProblem(conversionJson(otherClick, " ", "SALE"), bearer, 400);
+        assertPostbackProblem(conversionJson(otherClick, "BAD-TYPE", "UNKNOWN"), bearer, 400);
+        assertPostbackProblem(conversionJson(UUID.randomUUID(), "UNKNOWN-CLICK", "SALE"), bearer, 404);
+    }
+
+    @Test
+    void postbackRejectsExpiredClicksAndIncompatiblePayoutModels() throws Exception {
+        String email = uniqueEmail();
+        long advertiserId = registerAdvertiser(email);
+        setProfileStatus(advertiserId, "ACTIVE");
+        String bearer = bearerToken(email);
+
+        UUID expired = createPostbackClick(advertiserId, PayoutModel.CPA_FIXED, Instant.now().minus(Duration.ofDays(31)));
+        UUID cpa = createPostbackClick(advertiserId, PayoutModel.CPA_PERCENT, Instant.now());
+        UUID cpl = createPostbackClick(advertiserId, PayoutModel.CPL, Instant.now());
+        UUID cpc = createPostbackClick(advertiserId, PayoutModel.CPC, Instant.now());
+
+        assertPostbackProblem(conversionJson(expired, "EXPIRED", "SALE"), bearer, 409);
+        assertPostbackProblem(conversionJson(cpa, "WRONG-CPA", "REGISTRATION"), bearer, 409);
+        assertPostbackProblem(conversionJson(cpl, "WRONG-CPL", "SALE"), bearer, 409);
+        assertPostbackProblem(conversionJson(cpc, "WRONG-CPC", "SALE"), bearer, 409);
+    }
+
+    private UUID createPostbackClick(long advertiserId, PayoutModel payoutModel, Instant clickedAt) throws Exception {
+        long offerId = createOffer(advertiserId, "Postback offer", "TECH", "postback");
+        long campaignId = createCampaign(advertiserId, offerId, "Postback campaign", payoutModel);
+        Participation participation = participations.save(new Participation(1L, campaignId, UUID.randomUUID().toString()));
+        return clicks.save(new Click(participation, "0".repeat(64), clickedAt, true)).getId();
+    }
+
+    private String bearerToken(String email) throws Exception {
+        MvcResult result = login(email, TEST_PASSWORD).andExpect(status().isOk()).andReturn();
+        return "Bearer " + JsonPath.read(result.getResponse().getContentAsString(), "$.accessToken");
+    }
+
+    private void assertPostbackProblem(String body, String bearer, int expectedStatus) throws Exception {
+        mockMvc.perform(postback(body).header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().is(expectedStatus))
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(expectedStatus));
+    }
+
+    private static MockHttpServletRequestBuilder postback(String body) {
+        return post(POSTBACK).contentType(MediaType.APPLICATION_JSON).content(body);
+    }
+
+    private static String conversionJson(UUID clickId, String orderNumber, String type) {
+        return """
+                {"clickId":"%s","orderNumber":"%s","type":"%s"}
+                """.formatted(clickId, orderNumber, type);
+    }
+
     private ResultActions login(String email, String password) throws Exception {
         String body = """
                 {"email":"%s","password":"%s"}
@@ -464,9 +582,13 @@ class AffiliateLinkE2EIT {
     }
 
     private long createCampaign(long advertiserId, long offerId, String name) throws Exception {
+        return createCampaign(advertiserId, offerId, name, PayoutModel.CPC);
+    }
+
+    private long createCampaign(long advertiserId, long offerId, String name, PayoutModel payoutModel) throws Exception {
         String body = """
-                {"name":"%s","startDate":"%s","endDate":"%s","budget":1000.00,"payoutModel":"CPC","payoutValue":2.50}
-                """.formatted(name, LocalDate.now().minusDays(1), LocalDate.now().plusDays(30));
+                {"name":"%s","startDate":"%s","endDate":"%s","budget":1000.00,"payoutModel":"%s","payoutValue":2.50}
+                """.formatted(name, LocalDate.now().minusDays(1), LocalDate.now().plusDays(30), payoutModel);
         return responseId(mockMvc.perform(post("/api/offres/{id}/campaigns", offerId)
                         .with(user(Long.toString(advertiserId)).roles("ADVERTISER"))
                         .contentType(MediaType.APPLICATION_JSON)
