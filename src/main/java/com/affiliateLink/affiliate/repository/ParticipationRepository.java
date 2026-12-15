@@ -4,14 +4,23 @@ import java.util.List;
 import java.util.Optional;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import com.affiliatelink.affiliate.entity.Participation;
+
+import jakarta.persistence.LockModeType;
 
 public interface ParticipationRepository extends JpaRepository<Participation, Long> {
 
     boolean existsByPublisherIdAndCampaignId(Long publisherId, Long campaignId);
 
     Optional<Participation> findByTrackingCode(String trackingCode);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select participation from Participation participation where participation.trackingCode = :trackingCode")
+    Optional<Participation> findByTrackingCodeForUpdate(@Param("trackingCode") String trackingCode);
 
     boolean existsByTrackingCode(String trackingCode);
 

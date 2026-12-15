@@ -7,6 +7,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -15,13 +17,14 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
-import org.springframework.security.oauth2.jwt.Jwt;
-import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import com.affiliatelink.affiliate.dto.ParticipationResponse;
 import com.affiliatelink.affiliate.service.ParticipationService;
+import com.affiliatelink.security.jwt.JwtTokenService;
 
 @SpringBootTest(properties = {
         "spring.datasource.url=jdbc:h2:mem:participation-controller;MODE=MySQL",
@@ -40,7 +43,7 @@ class ParticipationControllerTest {
     private MockMvc mockMvc;
 
     @MockitoBean
-    private JwtDecoder decoder;
+    private JwtTokenService tokens;
 
     @MockitoBean
     private ParticipationService participations;
@@ -95,11 +98,8 @@ class ParticipationControllerTest {
     }
 
     private void givenTokenWithRole(String role) {
-        Jwt token = Jwt.withTokenValue("test-token")
-                .header("alg", "RS256")
-                .subject("10")
-                .claim("role", role)
-                .build();
-        when(decoder.decode("test-token")).thenReturn(token);
+        var publisher = UsernamePasswordAuthenticationToken.authenticated(
+                "10", null, List.of(new SimpleGrantedAuthority("ROLE_" + role)));
+        when(tokens.authenticate("test-token")).thenReturn(publisher);
     }
 }

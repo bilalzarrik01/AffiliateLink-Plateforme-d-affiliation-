@@ -15,6 +15,7 @@ import com.affiliatelink.offer.repository.OffreRepository;
 import com.affiliatelink.profile.ProfileApi;
 import java.util.List;
 import java.util.NoSuchElementException;
+import java.util.Optional;
 
 import com.affiliatelink.offer.entity.CampaignStatus;
 
@@ -44,6 +45,16 @@ public class CampaignService implements CampaignApi {
         Campaign campaign = campaignRepository.findById(campaignId)
                 .orElseThrow(() -> new NoSuchElementException("Campaign not found"));
         return campaign.getStatus() == CampaignStatus.ACTIVE;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<String> findActiveCampaignLandingUrl(Long campaignId) {
+        Campaign campaign = campaignRepository.findById(campaignId).orElse(null);
+        if (campaign == null || campaign.getStatus() != CampaignStatus.ACTIVE) {
+            return Optional.empty();
+        }
+        return Optional.of(campaign.getOffre().getLandingUrl());
     }
 
     @Transactional

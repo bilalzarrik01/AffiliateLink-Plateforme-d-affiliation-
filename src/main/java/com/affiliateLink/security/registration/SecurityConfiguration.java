@@ -63,8 +63,9 @@ class SecurityConfiguration {
         RequestMatcher advertiser = paths.matcher(HttpMethod.POST, AuthController.REGISTER_ADVERTISER);
         RequestMatcher publisher = paths.matcher(HttpMethod.POST, AuthController.REGISTER_PUBLISHER);
         RequestMatcher login = paths.matcher(HttpMethod.POST, "/api/auth/login");
+        RequestMatcher tracking = paths.matcher(HttpMethod.GET, "/r/{code}");
 
-        http.securityMatchers(matchers -> matchers.requestMatchers(advertiser, publisher, login));
+        http.securityMatchers(matchers -> matchers.requestMatchers(advertiser, publisher, login, tracking));
         configureStateless(http);
         http.authorizeHttpRequests(auth -> auth.anyRequest().permitAll());
         return http.build();
