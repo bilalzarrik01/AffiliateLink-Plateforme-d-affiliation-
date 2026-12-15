@@ -8,8 +8,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.core.AuthenticationException;
-import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.access.AccessDeniedHandler;
 
@@ -29,7 +29,7 @@ class SecurityProblemHandler implements AuthenticationEntryPoint, AccessDeniedHa
     public void commence(HttpServletRequest request, HttpServletResponse response, AuthenticationException exception)
             throws IOException {
         String challenge = "Bearer";
-        if (exception instanceof OAuth2AuthenticationException) {
+        if (exception instanceof BadCredentialsException) {
             challenge = "Bearer error=\"invalid_token\"";
         }
         response.setHeader(HttpHeaders.WWW_AUTHENTICATE, challenge);
