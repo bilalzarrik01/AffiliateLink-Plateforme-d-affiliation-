@@ -39,11 +39,14 @@ class TrackingServiceTest {
     @Mock
     private CampaignApi campaigns;
 
+    @Mock
+    private CommissionService commissions;
+
     private TrackingService service;
 
     @BeforeEach
     void setUp() {
-        service = new TrackingService(participations, clicks, campaigns, new IpHasher(SECRET));
+        service = new TrackingService(participations, clicks, campaigns, new IpHasher(SECRET), commissions);
     }
 
     @Test
@@ -76,7 +79,7 @@ class TrackingServiceTest {
 
     @Test
     void missingSecretPreventsRecordingAClick() {
-        TrackingService unconfiguredService = new TrackingService(participations, clicks, campaigns, new IpHasher(""));
+        TrackingService unconfiguredService = new TrackingService(participations, clicks, campaigns, new IpHasher(""), commissions);
         when(participations.findByTrackingCodeForUpdate(CODE))
                 .thenReturn(Optional.of(new Participation(1L, 2L, CODE)));
         when(campaigns.findActiveCampaignLandingUrl(2L)).thenReturn(Optional.of("https://example.test/offer"));

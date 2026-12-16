@@ -1,5 +1,6 @@
 package com.affiliatelink.affiliate.service;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -36,13 +37,15 @@ public class ConversionService {
     private final ConversionRepository conversions;
     private final CampaignApi campaigns;
     private final JdbcTemplate jdbc;
+    private final CommissionService commissions;
 
     public ConversionService(ClickRepository clicks, ConversionRepository conversions, CampaignApi campaigns,
-            JdbcTemplate jdbc) {
+            JdbcTemplate jdbc, CommissionService commissions) {
         this.clicks = clicks;
         this.conversions = conversions;
         this.campaigns = campaigns;
         this.jdbc = jdbc;
+        this.commissions = commissions;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -69,15 +72,16 @@ public class ConversionService {
         }
 
         Conversion saved = conversions.findByAdvertiserIdAndOrderId(advertiserId, request.orderNumber()).orElseThrow();
+        commissions.recordConversion(saved, click.getParticipation().getCampaignId());
         return new Declaration(matchDeclaration(saved, request), true);
     }
 
     private void insertConversion(Long advertiserId, ConversionRequest request, Instant now) {
         jdbc.update("""
-                INSERT INTO affiliate_conversions (click_id, advertiser_id, order_id, type, converted_at)
-                VALUES (UNHEX(REPLACE(?, '-', '')), ?, ?, ?, ?)
+                INSERT INTO affiliate_conversions (click_id, advertiser_id, order_id, type, sale_amount, converted_at)
+                VALUES (UNHEX(REPLACE(?, '-', '')), ?, ?, ?, ?, ?)
                 """, request.clickId().toString(), advertiserId, request.orderNumber(),
-                request.type().name(), LocalDateTime.ofInstant(now, ZoneOffset.UTC));
+                request.type().name(), request.saleAmount(), LocalDateTime.ofInstant(now, ZoneOffset.UTC));
     }
 
     private void validateNewConversion(Click click, ConversionKind kind, ConversionType type, Instant now) {
@@ -98,12 +102,17 @@ public class ConversionService {
     private ConversionResponse matchDeclaration(Conversion conversion, ConversionRequest request) {
         if (!conversion.getClick().getId().equals(request.clickId())
                 || conversion.getType() != request.type()
-                || !conversion.getOrderId().equals(request.orderNumber())) {
+                || !conversion.getOrderId().equals(request.orderNumber())
+                || !sameAmount(conversion.getSaleAmount(), request.saleAmount())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Order number is already used by another conversion");
         }
 
         return new ConversionResponse(conversion.getId(), conversion.getClick().getId(), conversion.getAdvertiserId(),
                 conversion.getOrderId(), conversion.getType(), conversion.getSaleAmount(), conversion.getConvertedAt());
+    }
+
+    private boolean sameAmount(BigDecimal stored, BigDecimal requested) {
+        return stored == null ? requested == null : requested != null && stored.compareTo(requested) == 0;
     }
 
     public record Declaration(ConversionResponse conversion, boolean created) {

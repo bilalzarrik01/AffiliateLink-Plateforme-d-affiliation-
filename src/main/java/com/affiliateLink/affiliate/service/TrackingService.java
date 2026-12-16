@@ -30,13 +30,15 @@ public class TrackingService {
     private final ClickRepository clicks;
     private final CampaignApi campaigns;
     private final IpHasher ipHasher;
+    private final CommissionService commissions;
 
     TrackingService(ParticipationRepository participations, ClickRepository clicks, CampaignApi campaigns,
-            IpHasher ipHasher) {
+            IpHasher ipHasher, CommissionService commissions) {
         this.participations = participations;
         this.clicks = clicks;
         this.campaigns = campaigns;
         this.ipHasher = ipHasher;
+        this.commissions = commissions;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -58,6 +60,9 @@ public class TrackingService {
                 participation.getId(), ipHash, windowStart);
 
         Click click = clicks.save(new Click(participation, ipHash, clickedAt, !recentBillableClick));
+        if (click.isBillable()) {
+            commissions.recordClick(click);
+        }
         return appendClickId(destination, click.getId());
     }
 

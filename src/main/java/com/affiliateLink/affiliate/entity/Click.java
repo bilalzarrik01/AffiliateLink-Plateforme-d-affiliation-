@@ -36,7 +36,7 @@ public class Click {
     @Column(name = "clicked_at", nullable = false, updatable = false)
     private Instant clickedAt;
 
-    @Column(nullable = false, updatable = false)
+    @Column(nullable = false)
     private boolean billable;
 
     protected Click() {
@@ -63,6 +63,10 @@ public class Click {
 
     public Instant getClickedAt() {
         return clickedAt;
+    }
+
+    public void markNonBillable() {
+        billable = false;
     }
 
     public boolean isBillable() {

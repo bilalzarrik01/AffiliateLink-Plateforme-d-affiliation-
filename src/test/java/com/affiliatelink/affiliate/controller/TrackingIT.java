@@ -33,6 +33,9 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.event.ApplicationEvents;
+import org.springframework.test.context.event.RecordApplicationEvents;
+import com.affiliatelink.common.BudgetEpuise;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.web.server.ResponseStatusException;
@@ -64,6 +67,7 @@ import com.affiliatelink.profile.Niche;
         "app.affiliate.ip-hash-secret=test-only-ip-hash-secret-32-characters"
 })
 @AutoConfigureMockMvc
+@RecordApplicationEvents
 @Testcontainers
 class TrackingIT {
 
@@ -97,6 +101,9 @@ class TrackingIT {
 
     @Autowired
     private JdbcTemplate jdbc;
+
+    @Autowired
+    private ApplicationEvents events;
 
     @Autowired
     private PlatformTransactionManager transactionManager;
@@ -218,7 +225,7 @@ class TrackingIT {
     void concurrentDeclarationsReturnTheSameConversion() throws Exception {
         Participation participation = createParticipation(true, true, PayoutModel.CPL);
         UUID clickId = readClickId(openLink(participation));
-        ConversionRequest request = new ConversionRequest(clickId, "order-" + clickId, ConversionType.REGISTRATION);
+        ConversionRequest request = new ConversionRequest(clickId, "order-" + clickId, ConversionType.REGISTRATION, null);
         ExecutorService threads = Executors.newFixedThreadPool(2);
         CountDownLatch ready = new CountDownLatch(2);
         CountDownLatch start = new CountDownLatch(1);
@@ -245,10 +252,61 @@ class TrackingIT {
             threads.shutdownNow();
         }
 
-        ConversionRequest conflicting = new ConversionRequest(clickId, request.orderNumber(), ConversionType.SALE);
+        ConversionRequest conflicting = new ConversionRequest(clickId, request.orderNumber(), ConversionType.SALE, null);
         assertThatThrownBy(() -> conversionService.declareConversion(1L, conflicting))
                 .isInstanceOfSatisfying(ResponseStatusException.class,
                         error -> assertThat(error.getStatusCode().value()).isEqualTo(409));
+    }
+
+    @Test
+    void cpcChargesOnlyBillableClicksAndPublishesBudgetExhaustion() throws Exception {
+        Participation participation = createParticipation(true, true, PayoutModel.CPC, "1000.00", "400.00");
+        Long campaignId = participation.getCampaignId();
+        UUID first = readClickId(openLink(participation));
+        UUID repeated = readClickId(openLink(participation));
+        UUID second = readClickId(trackingService.trackClick(participation.getTrackingCode(), "192.0.2.16"));
+        UUID unpaid = readClickId(trackingService.trackClick(participation.getTrackingCode(), "192.0.2.17"));
+
+        assertThat(clicks.findById(first).orElseThrow().isBillable()).isTrue();
+        assertThat(clicks.findById(repeated).orElseThrow().isBillable()).isFalse();
+        assertThat(clicks.findById(second).orElseThrow().isBillable()).isTrue();
+        assertThat(clicks.findById(unpaid).orElseThrow().isBillable()).isFalse();
+        assertThat(reserved(campaignId)).isEqualByComparingTo("800.00");
+        assertThat(events.stream(BudgetEpuise.class).map(BudgetEpuise::campaignId)).contains(campaignId);
+    }
+
+    @Test
+    void distinctConcurrentConversionsCompeteForTheLastCommission() throws Exception {
+        Participation participation = createParticipation(true, true, PayoutModel.CPA_FIXED, "50.00", "50.00");
+        UUID clickId = readClickId(openLink(participation));
+        var requests = java.util.List.of(new ConversionRequest(clickId, "first-" + clickId, ConversionType.SALE, null),
+                new ConversionRequest(clickId, "second-" + clickId, ConversionType.SALE, null));
+        ExecutorService threads = Executors.newFixedThreadPool(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            var results = requests.stream().map(request -> threads.submit(() -> {
+                assertThat(start.await(5, TimeUnit.SECONDS)).isTrue();
+                try {
+                    return conversionService.declareConversion(1L, request).created() ? 201 : 200;
+                } catch (ResponseStatusException error) {
+                    return error.getStatusCode().value();
+                }
+            })).toList();
+            start.countDown();
+            assertThat(java.util.List.of(results.get(0).get(10, TimeUnit.SECONDS), results.get(1).get(10, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(201, 409);
+        } finally {
+            threads.shutdownNow();
+        }
+        assertThat(reserved(participation.getCampaignId())).isEqualByComparingTo("50.00");
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM affiliate_conversions WHERE click_id = UNHEX(REPLACE(?, '-', ''))
+                """, Integer.class, clickId.toString())).isEqualTo(1);
+    }
+
+    private BigDecimal reserved(Long campaignId) {
+        return jdbc.queryForObject("SELECT SUM(amount) FROM affiliate_commissions WHERE campaign_id = ?",
+                BigDecimal.class, campaignId);
     }
 
     private Participation createParticipation(boolean campaignActive, boolean participationActive) {
@@ -256,9 +314,14 @@ class TrackingIT {
     }
 
     private Participation createParticipation(boolean campaignActive, boolean participationActive, PayoutModel payoutModel) {
+        return createParticipation(campaignActive, participationActive, payoutModel, "100.00", "1.00");
+    }
+
+    private Participation createParticipation(boolean campaignActive, boolean participationActive, PayoutModel payoutModel,
+            String budget, String payout) {
         Offre offer = offers.save(new Offre(1L, "Tracking offer", "Test offer", LANDING, Niche.TECH));
         Campaign campaign = new Campaign("Tracking campaign", LocalDate.now(), LocalDate.now().plusDays(1),
-                new BigDecimal("100.00"), payoutModel, new BigDecimal("1.00"), offer);
+                new BigDecimal(budget), payoutModel, new BigDecimal(payout), offer);
         campaign.activate();
         if (!campaignActive) {
             campaign.pause();

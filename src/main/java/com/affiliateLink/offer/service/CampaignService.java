@@ -2,12 +2,14 @@
 package com.affiliatelink.offer.service;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.affiliatelink.offer.CampaignApi;
 import com.affiliatelink.offer.dto.CreateCampaignRequest;
 import com.affiliatelink.offer.dto.CampaignResponse;
 import com.affiliatelink.offer.entity.Campaign;
+import com.affiliatelink.offer.entity.PayoutModel;
 import com.affiliatelink.offer.entity.Offre;
 import com.affiliatelink.offer.mapper.OffreMapper;
 import com.affiliatelink.offer.repository.CampaignRepository;
@@ -68,6 +70,15 @@ public class CampaignService implements CampaignApi {
             };
             return new ConversionTerms(campaign.getOffre().getAdvertiserId(), kind);
         });
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<CommissionTerms> lockCommissionTerms(Long campaignId) {
+        return campaignRepository.findByIdForUpdate(campaignId).map(campaign ->
+                new CommissionTerms(campaign.getOffre().getAdvertiserId(), campaign.getBudget(),
+                        campaign.getPayoutValue(), campaign.getPayoutModel() == PayoutModel.CPC,
+                        campaign.getPayoutModel() == PayoutModel.CPA_PERCENT));
     }
 
     @Transactional

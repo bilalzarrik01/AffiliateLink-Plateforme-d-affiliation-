@@ -450,6 +450,20 @@ class AffiliateLinkE2EIT {
                 SELECT COUNT(*) FROM affiliate_conversions WHERE advertiser_id = ? AND order_id = ?
                 """, Integer.class, advertiserId, "CMD-1001")).isEqualTo(1);
 
+        long commissionId = jdbcTemplate.queryForObject("""
+                SELECT id FROM affiliate_commissions WHERE conversion_id = ? AND amount = 2.50 AND status = 'EN_ATTENTE'
+                """, Long.class, responseId(created));
+
+        mockMvc.perform(patch("/api/commissions/{id}/status", commissionId)
+                        .header(HttpHeaders.AUTHORIZATION, bearerToken(email))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"status":"REFUSEE","reason":"Duplicate purchase"}
+                                """))
+                .andExpect(status().isNoContent());
+        assertThat(jdbcTemplate.queryForObject("SELECT refusal_reason FROM affiliate_commissions WHERE id = ?",
+                String.class, commissionId)).isEqualTo("Duplicate purchase");
+
         assertPostbackProblem(conversionJson(clickId, "CMD-1001", "REGISTRATION"), bearer, 409);
     }
 
