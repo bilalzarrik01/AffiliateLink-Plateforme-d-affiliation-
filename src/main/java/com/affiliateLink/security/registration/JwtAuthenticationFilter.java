@@ -11,6 +11,8 @@ import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.util.StringUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.security.web.util.matcher.RequestMatcher;
+import com.affiliatelink.security.postback.PostbackTokenService;
 
 import com.affiliatelink.security.jwt.JwtTokenService;
 
@@ -25,7 +27,13 @@ class JwtAuthenticationFilter extends OncePerRequestFilter {
     private final JwtTokenService tokens;
     private final SecurityProblemHandler problems;
 
-    JwtAuthenticationFilter(JwtTokenService tokens, SecurityProblemHandler problems) {
+    private final PostbackTokenService postbackTokens;
+    private final RequestMatcher postback;
+
+    JwtAuthenticationFilter(JwtTokenService tokens, SecurityProblemHandler problems,
+            PostbackTokenService postbackTokens, RequestMatcher postback) {
+        this.postbackTokens = postbackTokens;
+        this.postback = postback;
         this.tokens = tokens;
         this.problems = problems;
     }
@@ -40,7 +48,9 @@ class JwtAuthenticationFilter extends OncePerRequestFilter {
                 if (!bearer.matches()) {
                     throw new BadCredentialsException("Invalid bearer header");
                 }
-                Authentication authentication = tokens.authenticate(bearer.group(1));
+                Authentication authentication = postback.matches(request)
+                        ? postbackTokens.authenticate(bearer.group(1))
+                        : tokens.authenticate(bearer.group(1));
                 SecurityContext context = SecurityContextHolder.createEmptyContext();
                 context.setAuthentication(authentication);
                 SecurityContextHolder.setContext(context);

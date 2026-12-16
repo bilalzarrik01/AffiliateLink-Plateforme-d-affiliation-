@@ -25,6 +25,8 @@ import org.springframework.security.web.authentication.AnonymousAuthenticationFi
 import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
+import org.springframework.security.web.util.matcher.OrRequestMatcher;
+import com.affiliatelink.security.postback.PostbackTokenService;
 
 import com.affiliatelink.security.authorization.Role;
 import com.affiliatelink.security.jwt.JwtProperties;
@@ -73,12 +75,17 @@ class SecurityConfiguration {
 
     @Bean
     @Order(2)
-    SecurityFilterChain securityFilterChain(HttpSecurity http, JwtTokenService tokens, ObjectMapper mapper)
+    SecurityFilterChain securityFilterChain(HttpSecurity http, JwtTokenService tokens, ObjectMapper mapper, PostbackTokenService postbackTokens)
             throws Exception {
         configureStateless(http);
         SecurityProblemHandler problems = new SecurityProblemHandler(mapper);
         http.exceptionHandling(exceptions -> exceptions.authenticationEntryPoint(problems).accessDeniedHandler(problems));
-        http.addFilterBefore(new JwtAuthenticationFilter(tokens, problems), AnonymousAuthenticationFilter.class);
+        var paths = PathPatternRequestMatcher.withDefaults();
+        RequestMatcher postback = new OrRequestMatcher(
+                paths.matcher(HttpMethod.POST, "/api/v1/postbacks"),
+                paths.matcher(HttpMethod.POST, "/api/conversions/postback"));
+        http.addFilterBefore(new JwtAuthenticationFilter(tokens, problems, postbackTokens, postback),
+                AnonymousAuthenticationFilter.class);
 
         http.authorizeHttpRequests(auth -> {
             auth.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll();
@@ -89,7 +96,8 @@ class SecurityConfiguration {
             auth.requestMatchers(HttpMethod.GET, "/api/publishers/{id}")
                     .access((user, context) -> profileAccess(user, context, Role.PUBLISHER));
             auth.requestMatchers(HttpMethod.GET, "/api/offres").authenticated();
-            auth.requestMatchers(HttpMethod.POST, "/api/offres", "/api/conversions/postback").hasRole("ADVERTISER");
+            auth.requestMatchers(HttpMethod.POST, "/api/offres", "/api/advertisers/me/postback-tokens").hasRole("ADVERTISER");
+            auth.requestMatchers(postback).hasAuthority(PostbackTokenService.WRITE_AUTHORITY);
             auth.requestMatchers(HttpMethod.GET, "/api/offres/{id}", "/api/campaigns").hasAnyRole("ADVERTISER", "ADMIN");
             auth.requestMatchers(HttpMethod.PUT, "/api/offres/{id}").hasAnyRole("ADVERTISER", "ADMIN");
             auth.requestMatchers(HttpMethod.POST, "/api/offres/{id}/campaigns").hasAnyRole("ADVERTISER", "ADMIN");

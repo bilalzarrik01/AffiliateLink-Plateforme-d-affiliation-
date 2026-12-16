@@ -71,7 +71,7 @@ class AffiliateLinkE2EIT {
     private static final String ADVERTISER_REGISTRATION = "/api/auth/register/advertiser";
     private static final String PUBLISHER_REGISTRATION = "/api/auth/register/publisher";
     private static final String LOGIN = "/api/auth/login";
-    private static final String POSTBACK = "/api/conversions/postback";
+    private static final String POSTBACK = "/api/v1/postbacks";
     private static final String TEST_PASSWORD = "integration-test-only phrase";
     private static final String ADMIN_EMAIL = "bootstrap-admin@example.test";
     private static final String ADMIN_PASSWORD = "integration-only admin phrase";
@@ -430,7 +430,7 @@ class AffiliateLinkE2EIT {
         String email = uniqueEmail();
         long advertiserId = registerAdvertiser(email);
         setProfileStatus(advertiserId, "ACTIVE");
-        String bearer = bearerToken(email);
+        String bearer = postbackBearer(email);
         UUID clickId = createPostbackClick(advertiserId, PayoutModel.CPA_FIXED, Instant.now());
         String body = conversionJson(clickId, "CMD-1001", "SALE");
 
@@ -458,7 +458,7 @@ class AffiliateLinkE2EIT {
         String email = uniqueEmail();
         long advertiserId = registerAdvertiser(email);
         setProfileStatus(advertiserId, "ACTIVE");
-        String bearer = bearerToken(email);
+        String bearer = postbackBearer(email);
 
         long otherAdvertiserId = createActiveAdvertiser();
         UUID otherClick = createPostbackClick(otherAdvertiserId, PayoutModel.CPA_FIXED, Instant.now());
@@ -470,6 +470,7 @@ class AffiliateLinkE2EIT {
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.status").value(401));
 
+        assertPostbackProblem(body, bearerToken(email), 401);
         assertPostbackProblem(body, bearer, 403);
         mockMvc.perform(postback(body).with(user("2").roles("PUBLISHER")))
                 .andExpect(status().isForbidden())
@@ -486,7 +487,7 @@ class AffiliateLinkE2EIT {
         String email = uniqueEmail();
         long advertiserId = registerAdvertiser(email);
         setProfileStatus(advertiserId, "ACTIVE");
-        String bearer = bearerToken(email);
+        String bearer = postbackBearer(email);
 
         UUID expired = createPostbackClick(advertiserId, PayoutModel.CPA_FIXED, Instant.now().minus(Duration.ofDays(31)));
         UUID cpa = createPostbackClick(advertiserId, PayoutModel.CPA_PERCENT, Instant.now());
@@ -504,6 +505,19 @@ class AffiliateLinkE2EIT {
         long campaignId = createCampaign(advertiserId, offerId, "Postback campaign", payoutModel);
         Participation participation = participations.save(new Participation(1L, campaignId, UUID.randomUUID().toString()));
         return clicks.save(new Click(participation, "0".repeat(64), clickedAt, true)).getId();
+    }
+
+    private String postbackBearer(String email) throws Exception {
+        MvcResult result = mockMvc.perform(post("/api/advertisers/me/postback-tokens")
+                        .header(HttpHeaders.AUTHORIZATION, bearerToken(email)))
+                .andExpect(status().isCreated())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andExpect(jsonPath("$.expiresAt").exists())
+                .andReturn();
+        String bearer = "Bearer " + JsonPath.read(result.getResponse().getContentAsString(), "$.token");
+        mockMvc.perform(get("/api/offres").header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isUnauthorized());
+        return bearer;
     }
 
     private String bearerToken(String email) throws Exception {

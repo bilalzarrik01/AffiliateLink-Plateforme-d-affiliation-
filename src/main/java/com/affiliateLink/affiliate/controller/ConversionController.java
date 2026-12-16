@@ -28,7 +28,7 @@ public class ConversionController {
         this.conversions = conversions;
     }
 
-    @PostMapping("/api/conversions/postback")
+    @PostMapping({"/api/v1/postbacks", "/api/conversions/postback"})
     public ResponseEntity<ConversionResponse> postback(@Valid @RequestBody ConversionRequest request,
             Principal advertiser) {
         Declaration declaration = conversions.declareConversion(Long.valueOf(advertiser.getName()), request);
