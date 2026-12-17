@@ -18,6 +18,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -25,6 +26,10 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.Test;
@@ -468,6 +473,114 @@ class AffiliateLinkE2EIT {
     }
 
     @Test
+    void commissionDecisionsEnforceOwnershipReasonsTerminalStatesAndBudgetRestoration() throws Exception {
+        String ownerEmail = uniqueEmail();
+        long ownerId = registerAdvertiser(ownerEmail);
+        setProfileStatus(ownerId, "ACTIVE");
+        String ownerToken = bearerToken(ownerEmail);
+        String otherAdvertiserEmail = uniqueEmail();
+        long otherAdvertiserId = registerAdvertiser(otherAdvertiserEmail);
+        setProfileStatus(otherAdvertiserId, "ACTIVE");
+        String otherAdvertiserToken = bearerToken(otherAdvertiserEmail);
+        String postbackToken = postbackBearer(ownerEmail);
+        long refusedCommission = createConversionCommission(ownerId, postbackToken, "REFUSED-" + UUID.randomUUID());
+        long campaignId = campaignIdForCommission(refusedCommission);
+
+        assertThat(reservedAmount(campaignId)).isEqualByComparingTo("2.50");
+        mockMvc.perform(patch("/api/commissions/{id}/status", refusedCommission)
+                        .header(HttpHeaders.AUTHORIZATION, otherAdvertiserToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"status":"REFUSEE","reason":"Not the owner"}
+                                """))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(patch("/api/commissions/{id}/status", refusedCommission)
+                        .header(HttpHeaders.AUTHORIZATION, ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"status":"REFUSEE","reason":" "}
+                                """))
+                .andExpect(status().isBadRequest());
+        assertThat(commissionStatus(refusedCommission)).isEqualTo("EN_ATTENTE");
+
+        mockMvc.perform(patch("/api/commissions/{id}/status", refusedCommission)
+                        .header(HttpHeaders.AUTHORIZATION, ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"status":"REFUSEE","reason":"Duplicate purchase"}
+                                """))
+                .andExpect(status().isNoContent());
+        assertThat(commissionStatus(refusedCommission)).isEqualTo("REFUSEE");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT refusal_reason FROM affiliate_commissions WHERE id = ?", String.class, refusedCommission))
+                .isEqualTo("Duplicate purchase");
+        assertThat(reservedAmount(campaignId)).isEqualByComparingTo("0.00");
+
+        mockMvc.perform(patch("/api/commissions/{id}/status", refusedCommission)
+                        .header(HttpHeaders.AUTHORIZATION, ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"status":"VALIDEE"}
+                                """))
+                .andExpect(status().isConflict());
+        assertThat(commissionStatus(refusedCommission)).isEqualTo("REFUSEE");
+
+        long validatedCommission = createConversionCommission(
+                ownerId, postbackToken, "VALIDATED-" + UUID.randomUUID());
+        mockMvc.perform(patch("/api/commissions/{id}/status", validatedCommission)
+                        .header(HttpHeaders.AUTHORIZATION, ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"status":"VALIDEE"}
+                                """))
+                .andExpect(status().isNoContent());
+        assertThat(commissionStatus(validatedCommission)).isEqualTo("VALIDEE");
+        assertThat(reservedAmount(campaignIdForCommission(validatedCommission))).isEqualByComparingTo("2.50");
+        mockMvc.perform(patch("/api/commissions/{id}/status", validatedCommission)
+                        .header(HttpHeaders.AUTHORIZATION, ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"status":"REFUSEE","reason":"Too late"}
+                                """))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void concurrentCommissionDecisionsAreAtomic() throws Exception {
+        String email = uniqueEmail();
+        long advertiserId = registerAdvertiser(email);
+        setProfileStatus(advertiserId, "ACTIVE");
+        String token = bearerToken(email);
+        long commissionId = createConversionCommission(
+                advertiserId, postbackBearer(email), "RACE-" + UUID.randomUUID());
+        long campaignId = campaignIdForCommission(commissionId);
+        ExecutorService threads = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            var approve = threads.submit(() -> decideConcurrently(
+                    ready, start, commissionId, token, """
+                            {"status":"VALIDEE"}
+                            """));
+            var refuse = threads.submit(() -> decideConcurrently(
+                    ready, start, commissionId, token, """
+                            {"status":"REFUSEE","reason":"Concurrent decision"}
+                            """));
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            assertThat(List.of(approve.get(10, TimeUnit.SECONDS), refuse.get(10, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(204, 409);
+        } finally {
+            threads.shutdownNow();
+        }
+
+        String finalStatus = commissionStatus(commissionId);
+        assertThat(finalStatus).isIn("VALIDEE", "REFUSEE");
+        assertThat(reservedAmount(campaignId)).isEqualByComparingTo(
+                finalStatus.equals("VALIDEE") ? "2.50" : "0.00");
+    }
+
+    @Test
     void postbackEnforcesAuthenticationRoleOwnershipAndValidation() throws Exception {
         String email = uniqueEmail();
         long advertiserId = registerAdvertiser(email);
@@ -519,6 +632,48 @@ class AffiliateLinkE2EIT {
         long campaignId = createCampaign(advertiserId, offerId, "Postback campaign", payoutModel);
         Participation participation = participations.save(new Participation(1L, campaignId, UUID.randomUUID().toString()));
         return clicks.save(new Click(participation, "0".repeat(64), clickedAt, true)).getId();
+    }
+
+    private long createConversionCommission(long advertiserId, String postbackToken, String orderNumber)
+            throws Exception {
+        UUID clickId = createPostbackClick(advertiserId, PayoutModel.CPA_FIXED, Instant.now());
+        MvcResult conversion = mockMvc.perform(postback(conversionJson(clickId, orderNumber, "SALE"))
+                        .header(HttpHeaders.AUTHORIZATION, postbackToken))
+                .andExpect(status().isCreated())
+                .andReturn();
+        return jdbcTemplate.queryForObject(
+                "SELECT id FROM affiliate_commissions WHERE conversion_id = ?",
+                Long.class, responseId(conversion));
+    }
+
+    private long campaignIdForCommission(long commissionId) {
+        return jdbcTemplate.queryForObject(
+                "SELECT campaign_id FROM affiliate_commissions WHERE id = ?", Long.class, commissionId);
+    }
+
+    private String commissionStatus(long commissionId) {
+        return jdbcTemplate.queryForObject(
+                "SELECT status FROM affiliate_commissions WHERE id = ?", String.class, commissionId);
+    }
+
+    private BigDecimal reservedAmount(long campaignId) {
+        return jdbcTemplate.queryForObject("""
+                SELECT COALESCE(SUM(amount), 0) FROM affiliate_commissions
+                WHERE campaign_id = ? AND status IN ('EN_ATTENTE', 'VALIDEE')
+                """, BigDecimal.class, campaignId);
+    }
+
+    private int decideConcurrently(CountDownLatch ready, CountDownLatch start, long commissionId,
+            String token, String body) throws Exception {
+        ready.countDown();
+        if (!start.await(5, TimeUnit.SECONDS)) {
+            throw new IllegalStateException("Decision race did not start");
+        }
+        return mockMvc.perform(patch("/api/commissions/{id}/status", commissionId)
+                        .header(HttpHeaders.AUTHORIZATION, token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andReturn().getResponse().getStatus();
     }
 
     private String postbackBearer(String email) throws Exception {
