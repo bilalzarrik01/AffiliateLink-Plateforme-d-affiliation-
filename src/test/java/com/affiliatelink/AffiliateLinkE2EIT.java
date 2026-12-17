@@ -59,9 +59,12 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import com.affiliatelink.affiliate.entity.Click;
+import com.affiliatelink.affiliate.dto.ConversionRequest;
+import com.affiliatelink.affiliate.entity.ConversionType;
 import com.affiliatelink.affiliate.entity.Participation;
 import com.affiliatelink.affiliate.repository.ClickRepository;
 import com.affiliatelink.affiliate.repository.ParticipationRepository;
+import com.affiliatelink.affiliate.service.ConversionService;
 import com.affiliatelink.offer.entity.CampaignStatus;
 import com.affiliatelink.offer.entity.PayoutModel;
 import com.affiliatelink.profile.ProfileSuspended;
@@ -97,6 +100,9 @@ class AffiliateLinkE2EIT {
     private ParticipationRepository participations;
 
     @Autowired
+    private ConversionService conversionService;
+
+    @Autowired
     private ClickRepository clicks;
 
     @Autowired
@@ -120,6 +126,7 @@ class AffiliateLinkE2EIT {
         registry.add("spring.docker.compose.enabled", () -> "false");
         registry.add("app.security.admin.email", () -> ADMIN_EMAIL);
         registry.add("app.security.admin.password", () -> ADMIN_PASSWORD);
+        registry.add("app.affiliate.postback.requests-per-minute", () -> 5);
 
         KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
         generator.initialize(2048);
@@ -687,6 +694,40 @@ class AffiliateLinkE2EIT {
     }
 
     @Test
+    void postbackRateLimitCountsIdempotentReplaysAndIsScopedPerAdvertiser() throws Exception {
+        String email = uniqueEmail();
+        long advertiserId = registerAndActivateAdvertiser(email);
+        String token = postbackBearer(email);
+        UUID clickId = createPostbackClick(advertiserId, PayoutModel.CPA_FIXED, Instant.now());
+        ConversionRequest request = new ConversionRequest(
+                clickId, "RATE-" + UUID.randomUUID(), ConversionType.SALE, null);
+        conversionService.declareConversion(advertiserId, request);
+        String body = conversionJson(clickId, request.orderNumber(), "SALE");
+
+        for (int i = 0; i < 5; i++) {
+            String path = i % 2 == 0 ? POSTBACK : "/api/conversions/postback";
+            mockMvc.perform(postbackAt(path, body).header(HttpHeaders.AUTHORIZATION, token))
+                    .andExpect(status().isOk());
+        }
+        mockMvc.perform(postbackAt("/api/conversions/postback", body)
+                        .header(HttpHeaders.AUTHORIZATION, token))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().exists(HttpHeaders.RETRY_AFTER))
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(429))
+                .andExpect(jsonPath("$.retryAfterSeconds").isNumber());
+
+        String otherEmail = uniqueEmail();
+        long otherAdvertiserId = registerAndActivateAdvertiser(otherEmail);
+        String otherToken = postbackBearer(otherEmail);
+        UUID otherClick = createPostbackClick(otherAdvertiserId, PayoutModel.CPA_FIXED, Instant.now());
+        mockMvc.perform(postbackAt("/api/v1/postbacks",
+                        conversionJson(otherClick, "OTHER-" + UUID.randomUUID(), "SALE"))
+                        .header(HttpHeaders.AUTHORIZATION, otherToken))
+                .andExpect(status().isCreated());
+    }
+
+    @Test
     void postbackEnforcesAuthenticationRoleOwnershipAndValidation() throws Exception {
         String email = uniqueEmail();
         long advertiserId = registerAdvertiser(email);
@@ -809,6 +850,10 @@ class AffiliateLinkE2EIT {
 
     private static MockHttpServletRequestBuilder postback(String body) {
         return post(POSTBACK).contentType(MediaType.APPLICATION_JSON).content(body);
+    }
+
+    private static MockHttpServletRequestBuilder postbackAt(String path, String body) {
+        return post(path).contentType(MediaType.APPLICATION_JSON).content(body);
     }
 
     private static String conversionJson(UUID clickId, String orderNumber, String type) {
