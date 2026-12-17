@@ -59,12 +59,15 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import com.affiliatelink.affiliate.entity.Click;
+import com.affiliatelink.affiliate.entity.Commission;
 import com.affiliatelink.affiliate.dto.ConversionRequest;
 import com.affiliatelink.affiliate.entity.ConversionType;
 import com.affiliatelink.affiliate.entity.Participation;
 import com.affiliatelink.affiliate.repository.ClickRepository;
+import com.affiliatelink.affiliate.repository.CommissionRepository;
 import com.affiliatelink.affiliate.repository.ParticipationRepository;
 import com.affiliatelink.affiliate.service.ConversionService;
+import com.affiliatelink.common.BudgetEpuise;
 import com.affiliatelink.offer.entity.CampaignStatus;
 import com.affiliatelink.offer.entity.PayoutModel;
 import com.affiliatelink.profile.ProfileSuspended;
@@ -106,6 +109,9 @@ class AffiliateLinkE2EIT {
     private ClickRepository clicks;
 
     @Autowired
+    private CommissionRepository commissions;
+
+    @Autowired
     private ApplicationEvents applicationEvents;
 
     @Autowired
@@ -127,6 +133,7 @@ class AffiliateLinkE2EIT {
         registry.add("app.security.admin.email", () -> ADMIN_EMAIL);
         registry.add("app.security.admin.password", () -> ADMIN_PASSWORD);
         registry.add("app.affiliate.postback.requests-per-minute", () -> 5);
+        registry.add("app.affiliate.ip-hash-secret", () -> "integration-only-ip-hash-secret-32-bytes");
 
         KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
         generator.initialize(2048);
@@ -250,6 +257,12 @@ class AffiliateLinkE2EIT {
         long secondOfferId = createOffer(advertiserId, "Suspension offer two", "FOOD", "suspend-two");
         long firstCampaignId = createCampaign(advertiserId, firstOfferId, "Suspension campaign one");
         long secondCampaignId = createCampaign(advertiserId, secondOfferId, "Suspension campaign two");
+        long publisherId = registerPublisher(uniqueEmail());
+        setProfileStatus(publisherId, "ACTIVE");
+        Participation firstParticipation = participations.save(
+                new Participation(publisherId, firstCampaignId, UUID.randomUUID().toString()));
+        Participation secondParticipation = participations.save(
+                new Participation(publisherId, secondCampaignId, UUID.randomUUID().toString()));
         mockMvc.perform(patch("/api/campaigns/{id}/activate", firstCampaignId).with(user(Long.toString(advertiserId)).roles("ADVERTISER")))
                 .andExpect(status().isOk());
         mockMvc.perform(patch("/api/campaigns/{id}/activate", secondCampaignId).with(user(Long.toString(advertiserId)).roles("ADVERTISER")))
@@ -266,6 +279,100 @@ class AffiliateLinkE2EIT {
                 .anyMatch(event -> event.profileId().equals(advertiserId))).isTrue();
         awaitCampaignStatus(firstCampaignId, CampaignStatus.PAUSED);
         awaitCampaignStatus(secondCampaignId, CampaignStatus.PAUSED);
+        awaitParticipationInactive(firstParticipation.getTrackingCode());
+        awaitParticipationInactive(secondParticipation.getTrackingCode());
+        mockMvc.perform(get("/r/{code}", firstParticipation.getTrackingCode())).andExpect(status().isNotFound());
+        mockMvc.perform(get("/r/{code}", secondParticipation.getTrackingCode())).andExpect(status().isNotFound());
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM affiliate_participations WHERE id IN (?, ?) AND active = FALSE
+                """, Integer.class, firstParticipation.getId(), secondParticipation.getId())).isEqualTo(2);
+    }
+
+    @Test
+    void pausingAndEndingCampaignsDeactivateLinksWithoutDeletingCommissionHistory() throws Exception {
+        long advertiserId = createActiveAdvertiser();
+        long firstOfferId = createOffer(advertiserId, "Paused history offer", "TECH", "paused-history");
+        long secondOfferId = createOffer(advertiserId, "Ended history offer", "FOOD", "ended-history");
+        long pausedCampaignId = createCampaign(advertiserId, firstOfferId, "Paused history campaign");
+        long endedCampaignId = createCampaign(advertiserId, secondOfferId, "Ended history campaign");
+        mockMvc.perform(patch("/api/campaigns/{id}/activate", pausedCampaignId)
+                        .with(user(Long.toString(advertiserId)).roles("ADVERTISER")))
+                .andExpect(status().isOk());
+        mockMvc.perform(patch("/api/campaigns/{id}/activate", endedCampaignId)
+                        .with(user(Long.toString(advertiserId)).roles("ADVERTISER")))
+                .andExpect(status().isOk());
+
+        String publisherEmail = uniqueEmail();
+        long publisherId = registerPublisher(publisherEmail);
+        setProfileStatus(publisherId, "ACTIVE");
+        Participation pausedParticipation = participations.save(new Participation(
+                publisherId, pausedCampaignId, UUID.randomUUID().toString()));
+        Participation endedParticipation = participations.save(new Participation(
+                publisherId, endedCampaignId, UUID.randomUUID().toString()));
+        Click pausedClick = clicks.save(new Click(pausedParticipation, "4".repeat(64), Instant.now(), true));
+        Click endedClick = clicks.save(new Click(endedParticipation, "5".repeat(64), Instant.now(), true));
+        commissions.save(Commission.forClick(pausedCampaignId, pausedClick, new BigDecimal("7.50")));
+        commissions.save(Commission.forClick(endedCampaignId, endedClick, new BigDecimal("12.50")));
+
+        mockMvc.perform(patch("/api/campaigns/{id}/pause", pausedCampaignId)
+                        .with(user(Long.toString(advertiserId)).roles("ADVERTISER")))
+                .andExpect(status().isOk());
+        mockMvc.perform(patch("/api/campaigns/{id}/end", endedCampaignId)
+                        .with(user(Long.toString(advertiserId)).roles("ADVERTISER")))
+                .andExpect(status().isOk());
+
+        awaitParticipationInactive(pausedParticipation.getTrackingCode());
+        awaitParticipationInactive(endedParticipation.getTrackingCode());
+        mockMvc.perform(get("/r/{code}", pausedParticipation.getTrackingCode())).andExpect(status().isNotFound());
+        mockMvc.perform(get("/r/{code}", endedParticipation.getTrackingCode())).andExpect(status().isNotFound());
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM affiliate_commissions WHERE campaign_id IN (?, ?)",
+                Integer.class, pausedCampaignId, endedCampaignId)).isEqualTo(2);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COALESCE(SUM(amount), 0) FROM affiliate_commissions WHERE campaign_id IN (?, ?)",
+                BigDecimal.class, pausedCampaignId, endedCampaignId)).isEqualByComparingTo("20.00");
+        mockMvc.perform(get("/api/publishers/me/dashboard")
+                        .header(HttpHeaders.AUTHORIZATION, bearerToken(publisherEmail)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(2))
+                .andExpect(jsonPath("$.content[0].pendingEarnings").value(12.5))
+                .andExpect(jsonPath("$.content[1].pendingEarnings").value(7.5));
+    }
+
+    @Test
+    void exhaustedBudgetPausesCampaignAndDisablesTrackingWithoutAdditionalCommissions() throws Exception {
+        long advertiserId = createActiveAdvertiser();
+        long offerId = createOffer(advertiserId, "Exhaustion offer", "TECH", "exhaustion");
+        long campaignId = createCampaign(advertiserId, offerId, "Exhaustion campaign",
+                PayoutModel.CPC, "2.50", "2.50");
+        mockMvc.perform(patch("/api/campaigns/{id}/activate", campaignId)
+                        .with(user(Long.toString(advertiserId)).roles("ADVERTISER")))
+                .andExpect(status().isOk());
+        long publisherId = registerPublisher(uniqueEmail());
+        setProfileStatus(publisherId, "ACTIVE");
+        Participation participation = participations.save(new Participation(
+                publisherId, campaignId, UUID.randomUUID().toString()));
+
+        mockMvc.perform(get("/r/{code}", participation.getTrackingCode())
+                        .with(request -> {
+                            request.setRemoteAddr("192.0.2.42");
+                            return request;
+                        }))
+                .andExpect(status().isFound());
+        awaitCampaignStatus(campaignId, CampaignStatus.PAUSED);
+        awaitParticipationInactive(participation.getTrackingCode());
+        assertThat(applicationEvents.stream(BudgetEpuise.class)
+                .anyMatch(event -> event.campaignId().equals(campaignId))).isTrue();
+
+        mockMvc.perform(get("/r/{code}", participation.getTrackingCode())).andExpect(status().isNotFound());
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM affiliate_clicks k
+                JOIN affiliate_participations p ON p.id = k.participation_id
+                WHERE p.campaign_id = ?
+                """, Integer.class, campaignId)).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM affiliate_commissions WHERE campaign_id = ?",
+                Integer.class, campaignId)).isEqualTo(1);
     }
 
     @Test
@@ -1010,6 +1117,21 @@ class AffiliateLinkE2EIT {
             Thread.sleep(50);
         } while (System.nanoTime() < deadline);
         assertThat(actualStatus).isEqualTo(expectedStatus);
+    }
+
+    private void awaitParticipationInactive(String trackingCode) throws Exception {
+        long deadline = System.nanoTime() + 5_000_000_000L;
+        boolean active;
+        do {
+            active = participations.findByTrackingCode(trackingCode)
+                    .map(Participation::isActive)
+                    .orElse(false);
+            if (!active) {
+                return;
+            }
+            Thread.sleep(50);
+        } while (System.nanoTime() < deadline);
+        assertThat(active).isFalse();
     }
 
     private static long responseId(MvcResult result) throws Exception {

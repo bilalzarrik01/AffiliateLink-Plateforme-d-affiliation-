@@ -1,12 +1,16 @@
 
 package com.affiliatelink.offer.service;
 
+import java.time.Instant;
+
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.Pageable;
 
+import com.affiliatelink.offer.CampaignStopped;
 import com.affiliatelink.offer.CampaignApi;
 import com.affiliatelink.offer.dto.CreateCampaignRequest;
 import com.affiliatelink.offer.dto.CampaignResponse;
@@ -30,17 +34,20 @@ public class CampaignService implements CampaignApi {
     private final OffreRepository offreRepository;
     private final OffreMapper offreMapper;
     private final ProfileApi profileApi;
+    private final ApplicationEventPublisher events;
 
     public CampaignService(
             CampaignRepository campaignRepository,
             OffreRepository offreRepository,
             OffreMapper offreMapper,
-            ProfileApi profileApi) {
+            ProfileApi profileApi,
+            ApplicationEventPublisher events) {
 
         this.campaignRepository = campaignRepository;
         this.offreRepository = offreRepository;
         this.offreMapper = offreMapper;
         this.profileApi = profileApi;
+        this.events = events;
     }
 
     @Override
@@ -149,6 +156,7 @@ public CampaignResponse activateCampaign(Long id) {
     for (Campaign activeCampaign : activeCampaigns) {
         activeCampaign.pause();
         campaignRepository.save(activeCampaign);
+        publishStopped(activeCampaign);
     }
 
     campaign.activate();
@@ -163,7 +171,9 @@ public CampaignResponse activateCampaign(Long id) {
         OfferOwnershipPolicy.requireOwner(campaign.getOffre().getAdvertiserId());
         campaign.pause();
 
-        return offreMapper.toCampaignResponse(campaignRepository.save(campaign));
+        Campaign saved = campaignRepository.save(campaign);
+        publishStopped(saved);
+        return offreMapper.toCampaignResponse(saved);
     }
 
     @Transactional
@@ -174,7 +184,13 @@ public CampaignResponse activateCampaign(Long id) {
         OfferOwnershipPolicy.requireOwner(campaign.getOffre().getAdvertiserId());
         campaign.end();
 
-        return offreMapper.toCampaignResponse(campaignRepository.save(campaign));
+        Campaign saved = campaignRepository.save(campaign);
+        publishStopped(saved);
+        return offreMapper.toCampaignResponse(saved);
+    }
+
+    private void publishStopped(Campaign campaign) {
+        events.publishEvent(new CampaignStopped(campaign.getId(), Instant.now()));
     }
 
 }
