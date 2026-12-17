@@ -96,6 +96,8 @@ class SecurityConfiguration {
             auth.requestMatchers(HttpMethod.GET, "/api/publishers/{id}")
                     .access((user, context) -> profileAccess(user, context, Role.PUBLISHER));
             auth.requestMatchers(HttpMethod.GET, "/api/offres").authenticated();
+            auth.requestMatchers(HttpMethod.GET, "/api/advertisers/me/dashboard").hasRole("ADVERTISER");
+            auth.requestMatchers(HttpMethod.GET, "/api/publishers/me/dashboard").hasRole("PUBLISHER");
             auth.requestMatchers(HttpMethod.POST, "/api/offres", "/api/advertisers/me/postback-tokens").hasRole("ADVERTISER");
             auth.requestMatchers(HttpMethod.PATCH, "/api/commissions/{id}/status").hasRole("ADVERTISER");
             auth.requestMatchers(postback).hasAuthority(PostbackTokenService.WRITE_AUTHORITY);

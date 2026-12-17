@@ -581,6 +581,112 @@ class AffiliateLinkE2EIT {
     }
 
     @Test
+    void dashboardsAggregateAndPaginateMetricsForTheirOwners() throws Exception {
+        DashboardFixture fixture = createDashboardFixture();
+        long firstCommission = declareSaleCommission(
+                fixture.postbackToken(), fixture.billableClickIds().get(0), "DASH-1");
+        long secondCommission = declareSaleCommission(
+                fixture.postbackToken(), fixture.billableClickIds().get(1), "DASH-2");
+        for (long commissionId : List.of(firstCommission, secondCommission)) {
+            mockMvc.perform(patch("/api/commissions/{id}/status", commissionId)
+                            .header(HttpHeaders.AUTHORIZATION, fixture.advertiserToken())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"status":"VALIDEE"}
+                                    """))
+                    .andExpect(status().isNoContent());
+        }
+
+        mockMvc.perform(get("/api/publishers/me/dashboard")
+                        .header(HttpHeaders.AUTHORIZATION, fixture.publisherToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].participationId").value(fixture.participationId()))
+                .andExpect(jsonPath("$.content[0].billableClicks").value(2))
+                .andExpect(jsonPath("$.content[0].nonBillableClicks").value(1))
+                .andExpect(jsonPath("$.content[0].conversionCount").value(2))
+                .andExpect(jsonPath("$.content[0].pendingEarnings").value(0))
+                .andExpect(jsonPath("$.content[0].validatedEarnings").value(50))
+                .andExpect(jsonPath("$.content[0].refusedCommissions.length()").value(0));
+        mockMvc.perform(get("/api/advertisers/me/dashboard")
+                        .header(HttpHeaders.AUTHORIZATION, fixture.advertiserToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].campaignId").value(fixture.campaignId()))
+                .andExpect(jsonPath("$.content[0].billableClicks").value(2))
+                .andExpect(jsonPath("$.content[0].nonBillableClicks").value(1))
+                .andExpect(jsonPath("$.content[0].conversionCount").value(2))
+                .andExpect(jsonPath("$.content[0].validatedEarnings").value(50))
+                .andExpect(jsonPath("$.content[0].totalBudget").value(1000))
+                .andExpect(jsonPath("$.content[0].committedBudget").value(50));
+
+        mockMvc.perform(get("/api/publishers/me/dashboard")
+                        .header(HttpHeaders.AUTHORIZATION, fixture.advertiserToken()))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/advertisers/me/dashboard")
+                        .header(HttpHeaders.AUTHORIZATION, fixture.publisherToken()))
+                .andExpect(status().isForbidden());
+
+        long additionalCampaign = createCampaign(fixture.advertiserId(),
+                fixture.offerId(), "Second dashboard campaign", PayoutModel.CPA_FIXED);
+        participations.save(new Participation(fixture.publisherId(), additionalCampaign, UUID.randomUUID().toString()));
+        mockMvc.perform(get("/api/publishers/me/dashboard").param("size", "1")
+                        .header(HttpHeaders.AUTHORIZATION, fixture.publisherToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(2))
+                .andExpect(jsonPath("$.totalPages").value(2));
+        mockMvc.perform(get("/api/advertisers/me/dashboard").param("size", "1")
+                        .header(HttpHeaders.AUTHORIZATION, fixture.advertiserToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(2))
+                .andExpect(jsonPath("$.totalPages").value(2));
+
+        String otherPublisherEmail = uniqueEmail();
+        long otherPublisherId = registerPublisher(otherPublisherEmail);
+        setProfileStatus(otherPublisherId, "ACTIVE");
+        mockMvc.perform(get("/api/publishers/me/dashboard")
+                        .header(HttpHeaders.AUTHORIZATION, bearerToken(otherPublisherEmail)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(0));
+        String otherAdvertiserEmail = uniqueEmail();
+        registerAndActivateAdvertiser(otherAdvertiserEmail);
+        mockMvc.perform(get("/api/advertisers/me/dashboard")
+                        .header(HttpHeaders.AUTHORIZATION, bearerToken(otherAdvertiserEmail)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(0));
+    }
+
+    @Test
+    void dashboardsShowRefusedCommissionsWithoutCountingThemAsEarnings() throws Exception {
+        DashboardFixture fixture = createDashboardFixture();
+        long refusedCommission = declareSaleCommission(
+                fixture.postbackToken(), fixture.billableClickIds().get(0), "DASH-REFUSED");
+        mockMvc.perform(patch("/api/commissions/{id}/status", refusedCommission)
+                        .header(HttpHeaders.AUTHORIZATION, fixture.advertiserToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"status":"REFUSEE","reason":"Invalid transaction"}
+                                """))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(get("/api/publishers/me/dashboard")
+                        .header(HttpHeaders.AUTHORIZATION, fixture.publisherToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].pendingEarnings").value(0))
+                .andExpect(jsonPath("$.content[0].validatedEarnings").value(0))
+                .andExpect(jsonPath("$.content[0].refusedCommissions[0].commissionId").value(refusedCommission))
+                .andExpect(jsonPath("$.content[0].refusedCommissions[0].amount").value(25))
+                .andExpect(jsonPath("$.content[0].refusedCommissions[0].reason").value("Invalid transaction"));
+        mockMvc.perform(get("/api/advertisers/me/dashboard")
+                        .header(HttpHeaders.AUTHORIZATION, fixture.advertiserToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].pendingEarnings").value(0))
+                .andExpect(jsonPath("$.content[0].validatedEarnings").value(0))
+                .andExpect(jsonPath("$.content[0].committedBudget").value(0))
+                .andExpect(jsonPath("$.content[0].refusedCommissions[0].reason").value("Invalid transaction"));
+    }
+
+    @Test
     void postbackEnforcesAuthenticationRoleOwnershipAndValidation() throws Exception {
         String email = uniqueEmail();
         long advertiserId = registerAdvertiser(email);
@@ -769,15 +875,71 @@ class AffiliateLinkE2EIT {
     }
 
     private long createCampaign(long advertiserId, long offerId, String name, PayoutModel payoutModel) throws Exception {
+        return createCampaign(advertiserId, offerId, name, payoutModel, "1000.00", "2.50");
+    }
+
+    private long createCampaign(long advertiserId, long offerId, String name, PayoutModel payoutModel,
+            String budget, String payoutValue) throws Exception {
         String body = """
-                {"name":"%s","startDate":"%s","endDate":"%s","budget":1000.00,"payoutModel":"%s","payoutValue":2.50}
-                """.formatted(name, LocalDate.now().minusDays(1), LocalDate.now().plusDays(30), payoutModel);
+                {"name":"%s","startDate":"%s","endDate":"%s","budget":%s,"payoutModel":"%s","payoutValue":%s}
+                """.formatted(name, LocalDate.now().minusDays(1), LocalDate.now().plusDays(30), budget,
+                payoutModel, payoutValue);
         return responseId(mockMvc.perform(post("/api/offres/{id}/campaigns", offerId)
                         .with(user(Long.toString(advertiserId)).roles("ADVERTISER"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isCreated())
                 .andReturn());
+    }
+
+    private DashboardFixture createDashboardFixture() throws Exception {
+        String advertiserEmail = uniqueEmail();
+        long advertiserId = registerAdvertiser(advertiserEmail);
+        setProfileStatus(advertiserId, "ACTIVE");
+        String advertiserToken = bearerToken(advertiserEmail);
+        String postbackToken = postbackBearer(advertiserEmail);
+        long offerId = createOffer(advertiserId, "Dashboard offer", "TECH", "dashboard");
+        long campaignId = createCampaign(advertiserId, offerId, "Dashboard campaign",
+                PayoutModel.CPA_FIXED, "1000.00", "25.00");
+
+        String publisherEmail = uniqueEmail();
+        long publisherId = registerPublisher(publisherEmail);
+        setProfileStatus(publisherId, "ACTIVE");
+        String publisherToken = bearerToken(publisherEmail);
+        Participation participation = participations.save(new Participation(
+                publisherId, campaignId, UUID.randomUUID().toString()));
+        List<UUID> clickIds = List.of(
+                clicks.save(new Click(participation, "1".repeat(64), Instant.now(), true)).getId(),
+                clicks.save(new Click(participation, "2".repeat(64), Instant.now(), true)).getId(),
+                clicks.save(new Click(participation, "3".repeat(64), Instant.now(), false)).getId());
+        return new DashboardFixture(advertiserId, advertiserToken, postbackToken, offerId, campaignId,
+                publisherId, publisherToken, participation.getId(), clickIds);
+    }
+
+    private long declareSaleCommission(String postbackToken, UUID clickId, String orderNumber)
+            throws Exception {
+        MvcResult conversion = mockMvc.perform(postback(conversionJson(clickId, orderNumber, "SALE"))
+                        .header(HttpHeaders.AUTHORIZATION, postbackToken))
+                .andExpect(status().isCreated())
+                .andReturn();
+        return jdbcTemplate.queryForObject(
+                "SELECT id FROM affiliate_commissions WHERE conversion_id = ?",
+                Long.class, responseId(conversion));
+    }
+
+    private long registerPublisher(String email) throws Exception {
+        MvcResult registration = mockMvc.perform(post(PUBLISHER_REGISTRATION)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(publisherJson(email)))
+                .andExpect(status().isCreated())
+                .andReturn();
+        return responseProfileId(registration);
+    }
+
+    private long registerAndActivateAdvertiser(String email) throws Exception {
+        long profileId = registerAdvertiser(email);
+        setProfileStatus(profileId, "ACTIVE");
+        return profileId;
     }
 
     private CampaignStatus campaignStatus(long campaignId) throws Exception {
@@ -820,6 +982,17 @@ class AffiliateLinkE2EIT {
                 {"profile":{"email":"%s","companyName":"E2E Company","sector":"Technology","website":"https://example.com"},
                  "password":"%s"}
                 """.formatted(email, TEST_PASSWORD);
+    }
+
+    private static String publisherJson(String email) {
+        return """
+                {"profile":{"email":"%s","firstName":"E2E","lastName":"Publisher","niche":"TECH",
+                 "bio":"Dashboard integration test","country":"MA"},"password":"%s"}
+                """.formatted(email, TEST_PASSWORD);
+    }
+
+    private record DashboardFixture(long advertiserId, String advertiserToken, String postbackToken, long offerId,
+            long campaignId, long publisherId, String publisherToken, long participationId, List<UUID> billableClickIds) {
     }
 
     private static String uniqueEmail() {

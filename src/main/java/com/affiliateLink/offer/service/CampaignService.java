@@ -4,6 +4,8 @@ package com.affiliatelink.offer.service;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 
 import com.affiliatelink.offer.CampaignApi;
 import com.affiliatelink.offer.dto.CreateCampaignRequest;
@@ -79,6 +81,14 @@ public class CampaignService implements CampaignApi {
                 new CommissionTerms(campaign.getOffre().getAdvertiserId(), campaign.getBudget(),
                         campaign.getPayoutValue(), campaign.getPayoutModel() == PayoutModel.CPC,
                         campaign.getPayoutModel() == PayoutModel.CPA_PERCENT));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Page<CampaignApi.DashboardCampaign> findDashboardCampaigns(Long advertiserId, Pageable pageable) {
+        return campaignRepository.findByOffre_AdvertiserId(advertiserId, pageable)
+                .map(campaign -> new CampaignApi.DashboardCampaign(
+                        campaign.getId(), campaign.getName(), campaign.getBudget()));
     }
 
     @Transactional

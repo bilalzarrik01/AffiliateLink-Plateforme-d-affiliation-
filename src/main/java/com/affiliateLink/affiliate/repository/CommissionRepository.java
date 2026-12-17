@@ -20,4 +20,62 @@ public interface CommissionRepository extends JpaRepository<Commission, Long> {
             where c.campaignId = :campaignId and c.status in :statuses
             """)
     BigDecimal sumReserved(@Param("campaignId") Long campaignId, @Param("statuses") List<CommissionStatus> statuses);
+
+    @Query("""
+            select c.campaignId as groupId, c.status as status, sum(c.amount) as amount
+            from Commission c
+            where c.campaignId in :campaignIds
+            group by c.campaignId, c.status
+            """)
+    List<StatusTotals> summarizeByCampaignIds(@Param("campaignIds") List<Long> campaignIds);
+
+    @Query("""
+            select coalesce(click.participation.id, conversionClick.participation.id) as groupId,
+                   c.status as status, sum(c.amount) as amount
+            from Commission c
+            left join c.click click
+            left join c.conversion conversion
+            left join conversion.click conversionClick
+            where coalesce(click.participation.id, conversionClick.participation.id) in :participationIds
+            group by coalesce(click.participation.id, conversionClick.participation.id), c.status
+            """)
+    List<StatusTotals> summarizeByParticipationIds(@Param("participationIds") List<Long> participationIds);
+
+    @Query("""
+            select c.campaignId as groupId, c.id as commissionId, c.amount as amount, c.refusalReason as reason
+            from Commission c
+            where c.status = com.affiliatelink.affiliate.entity.CommissionStatus.REFUSEE
+              and c.campaignId in :campaignIds
+            """)
+    List<RefusedCommission> findRefusedByCampaignIds(@Param("campaignIds") List<Long> campaignIds);
+
+    @Query("""
+            select coalesce(click.participation.id, conversionClick.participation.id) as groupId,
+                   c.id as commissionId, c.amount as amount, c.refusalReason as reason
+            from Commission c
+            left join c.click click
+            left join c.conversion conversion
+            left join conversion.click conversionClick
+            where c.status = com.affiliatelink.affiliate.entity.CommissionStatus.REFUSEE
+              and coalesce(click.participation.id, conversionClick.participation.id) in :participationIds
+            """)
+    List<RefusedCommission> findRefusedByParticipationIds(@Param("participationIds") List<Long> participationIds);
+
+    interface StatusTotals {
+        Long getGroupId();
+
+        CommissionStatus getStatus();
+
+        BigDecimal getAmount();
+    }
+
+    interface RefusedCommission {
+        Long getGroupId();
+
+        Long getCommissionId();
+
+        BigDecimal getAmount();
+
+        String getReason();
+    }
 }

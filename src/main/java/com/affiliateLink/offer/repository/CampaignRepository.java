@@ -3,6 +3,8 @@ package com.affiliatelink.offer.repository;
 import org.springframework.data.jpa.repository.JpaRepository;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -21,6 +23,8 @@ public interface CampaignRepository extends JpaRepository<Campaign , Long> {
     List<Campaign> findByStatus(CampaignStatus status);
 
     List<Campaign> findByOffre_AdvertiserId(Long advertiserId);
+
+    Page<Campaign> findByOffre_AdvertiserId(Long advertiserId, Pageable pageable);
 
     boolean existsByOffre_IdAndStatusAndIdNot(
         Long offreId,

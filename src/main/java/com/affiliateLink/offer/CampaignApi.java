@@ -2,6 +2,8 @@ package com.affiliatelink.offer;
 
 import java.math.BigDecimal;
 import java.util.Optional;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 
 public interface CampaignApi {
 
@@ -12,6 +14,11 @@ public interface CampaignApi {
     Optional<ConversionTerms> findConversionTerms(Long campaignId);
 
     Optional<CommissionTerms> lockCommissionTerms(Long campaignId);
+
+    Page<DashboardCampaign> findDashboardCampaigns(Long advertiserId, Pageable pageable);
+
+    record DashboardCampaign(Long id, String name, BigDecimal budget) {
+    }
 
     record CommissionTerms(Long advertiserId, BigDecimal budget, BigDecimal payout, boolean cpc, boolean percentage) {
     }
