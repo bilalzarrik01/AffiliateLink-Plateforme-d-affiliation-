@@ -6,6 +6,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Date;
 import java.util.List;
+import java.util.UUID;
 
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -53,7 +54,35 @@ public class JwtTokenService {
                 .compact();
     }
 
-    public Authentication authenticate(String token) {
+    public String issuePostbackToken(Long advertiserId, UUID jti, Instant issuedAt, Instant expiresAt) {
+        return Jwts.builder()
+                .issuer(jwtProperties.issuer())
+                .audience().add(jwtProperties.audience()).and()
+                .subject(advertiserId.toString())
+                .id(jti.toString())
+                .issuedAt(Date.from(issuedAt))
+                .expiration(Date.from(expiresAt))
+                .claim("scope", "postback:write")
+                .signWith(signing.obtain().privateKey(), Jwts.SIG.RS256)
+                .compact();
+    }
+
+    public PostbackIdentity parsePostbackToken(String token) {
+        Claims claims = parseClaims(token);
+        if (!"postback:write".equals(claims.get("scope")) || claims.getId() == null) {
+            throw invalidToken();
+        }
+        try {
+            return new PostbackIdentity(parseProfileId(claims.getSubject()), UUID.fromString(claims.getId()));
+        } catch (IllegalArgumentException exception) {
+            throw invalidToken();
+        }
+    }
+
+    public record PostbackIdentity(Long advertiserId, UUID jti) {
+    }
+
+    private Claims parseClaims(String token) {
         JwtParser parser = signing.obtain().parser();
         Jws<Claims> signedToken;
         try {
@@ -65,6 +94,15 @@ public class JwtTokenService {
         Claims claims = signedToken.getPayload();
         String type = signedToken.getHeader().getType();
         if (claims.getExpiration() == null || (type != null && !"JWT".equalsIgnoreCase(type))) {
+            throw invalidToken();
+        }
+
+        return claims;
+    }
+
+    public Authentication authenticate(String token) {
+        Claims claims = parseClaims(token);
+        if (claims.containsKey("scope")) {
             throw invalidToken();
         }
 
