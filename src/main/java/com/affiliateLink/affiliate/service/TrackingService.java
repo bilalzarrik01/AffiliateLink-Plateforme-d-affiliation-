@@ -2,13 +2,13 @@ package com.affiliatelink.affiliate.service;
 
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.NoSuchElementException;
 import java.util.StringJoiner;
 import java.util.UUID;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,10 +20,11 @@ import com.affiliatelink.affiliate.repository.ClickRepository;
 import com.affiliatelink.affiliate.repository.ParticipationRepository;
 import com.affiliatelink.offer.CampaignApi;
 
+import com.affiliatelink.common.BusinessTelemetry;
+
 @Service
 public class TrackingService {
 
-    private static final Duration BILLING_WINDOW = Duration.ofMinutes(10);
     private static final String CLICK_PARAMETER = "aff_click_id";
 
     private final ParticipationRepository participations;
@@ -31,14 +32,19 @@ public class TrackingService {
     private final CampaignApi campaigns;
     private final IpHasher ipHasher;
     private final CommissionService commissions;
+    private final MeterRegistry meters;
+    private final AffiliateRules rules;
 
     TrackingService(ParticipationRepository participations, ClickRepository clicks, CampaignApi campaigns,
-            IpHasher ipHasher, CommissionService commissions) {
+            IpHasher ipHasher, CommissionService commissions, MeterRegistry meterRegistry,
+            AffiliateRules rules) {
         this.participations = participations;
         this.clicks = clicks;
         this.campaigns = campaigns;
         this.ipHasher = ipHasher;
         this.commissions = commissions;
+        this.meters = meterRegistry;
+        this.rules = rules;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -55,7 +61,7 @@ public class TrackingService {
 
         String ipHash = ipHasher.hash(ipAddress);
         Instant clickedAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
-        Instant windowStart = clickedAt.minus(BILLING_WINDOW);
+        Instant windowStart = clickedAt.minus(rules.billableClickInterval());
         boolean recentBillableClick = clicks.existsByParticipation_IdAndIpHashAndBillableTrueAndClickedAtAfter(
                 participation.getId(), ipHash, windowStart);
 
@@ -63,6 +69,9 @@ public class TrackingService {
         if (click.isBillable()) {
             commissions.recordClick(click);
         }
+        String billable = Boolean.toString(click.isBillable());
+        BusinessTelemetry.countAfterCommit(meters, "affiliate.clics", "facturable", billable);
+        BusinessTelemetry.LOG.atDebug().addKeyValue("facturable", billable).log("Clic traite");
         return appendClickId(destination, click.getId());
     }
 

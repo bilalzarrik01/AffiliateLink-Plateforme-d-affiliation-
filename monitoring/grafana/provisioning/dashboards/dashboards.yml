@@ -1,0 +1,12 @@
+apiVersion: 1
+
+# Le dashboard versionné dans le dépôt est rechargé automatiquement au démarrage Grafana.
+providers:
+  - name: AffiliateLink
+    orgId: 1
+    folder: AffiliateLink
+    type: file
+    disableDeletion: true
+    editable: false
+    options:
+      path: /otel-lgtm/grafana/conf/provisioning/dashboards/affiliate

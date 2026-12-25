@@ -20,6 +20,7 @@ import java.util.Base64;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -54,6 +55,7 @@ import com.jayway.jsonpath.JsonPath;
 
 import io.jsonwebtoken.Jwts;
 
+@ActiveProfiles("test")
 @SpringBootTest(properties = {
 		"spring.datasource.url=jdbc:h2:mem:affiliatelink-test;MODE=MySQL",
 		"spring.datasource.username=sa",

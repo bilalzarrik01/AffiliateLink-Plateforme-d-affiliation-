@@ -3,12 +3,15 @@ package com.affiliatelink.affiliate.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.Duration;
 import java.util.HexFormat;
 import java.util.NoSuchElementException;
 import java.util.Optional;
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -42,11 +45,17 @@ class TrackingServiceTest {
     @Mock
     private CommissionService commissions;
 
+    private static final AffiliateRules RULES =
+            new AffiliateRules(Duration.ofDays(30), Duration.ofMinutes(10), new AffiliateRules.Postback(60));
+
+    private SimpleMeterRegistry meterRegistry;
     private TrackingService service;
 
     @BeforeEach
     void setUp() {
-        service = new TrackingService(participations, clicks, campaigns, new IpHasher(SECRET), commissions);
+        meterRegistry = new SimpleMeterRegistry();
+        service = new TrackingService(participations, clicks, campaigns, new IpHasher(SECRET), commissions,
+                meterRegistry, RULES);
     }
 
     @Test
@@ -79,7 +88,8 @@ class TrackingServiceTest {
 
     @Test
     void missingSecretPreventsRecordingAClick() {
-        TrackingService unconfiguredService = new TrackingService(participations, clicks, campaigns, new IpHasher(""), commissions);
+        TrackingService unconfiguredService = new TrackingService(participations, clicks, campaigns,
+                new IpHasher(""), commissions, meterRegistry, RULES);
         when(participations.findByTrackingCodeForUpdate(CODE))
                 .thenReturn(Optional.of(new Participation(1L, 2L, CODE)));
         when(campaigns.findActiveCampaignLandingUrl(2L)).thenReturn(Optional.of("https://example.test/offer"));
@@ -88,5 +98,37 @@ class TrackingServiceTest {
                 .isInstanceOfSatisfying(ResponseStatusException.class,
                         exception -> assertThat(exception.getStatusCode().value()).isEqualTo(503));
         verifyNoInteractions(clicks);
+    }
+
+    @Test
+    void acceptedBillableClickIncrementsBusinessMetric() {
+        Participation participation = new Participation(1L, 2L, CODE);
+        when(participations.findByTrackingCodeForUpdate(CODE)).thenReturn(Optional.of(participation));
+        when(campaigns.findActiveCampaignLandingUrl(2L)).thenReturn(Optional.of("https://example.test/offer"));
+        when(clicks.existsByParticipation_IdAndIpHashAndBillableTrueAndClickedAtAfter(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.any())).thenReturn(false);
+        when(clicks.save(org.mockito.ArgumentMatchers.any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+        service.trackClick(CODE, IP);
+
+        assertThat(meterRegistry.get("affiliate.clics").tag("facturable", "true").counter().count()).isEqualTo(1);
+        verify(commissions).recordClick(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void acceptedNonBillableClickIsCountedWithoutCreatingCommission() {
+        Participation participation = new Participation(1L, 2L, CODE);
+        when(participations.findByTrackingCodeForUpdate(CODE)).thenReturn(Optional.of(participation));
+        when(campaigns.findActiveCampaignLandingUrl(2L)).thenReturn(Optional.of("https://example.test/offer"));
+        when(clicks.existsByParticipation_IdAndIpHashAndBillableTrueAndClickedAtAfter(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.any())).thenReturn(true);
+        when(clicks.save(org.mockito.ArgumentMatchers.any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+        service.trackClick(CODE, IP);
+
+        assertThat(meterRegistry.get("affiliate.clics").tag("facturable", "false").counter().count()).isEqualTo(1);
+        verifyNoInteractions(commissions);
     }
 }

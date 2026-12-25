@@ -29,7 +29,12 @@ build/
 !**/src/main/**/build/
 !**/src/test/**/build/
 .env
+.env.*
+!.env.example
 
 
 ### VS Code ###
 .vscode/
+
+# Local source index
+/graphify-out/

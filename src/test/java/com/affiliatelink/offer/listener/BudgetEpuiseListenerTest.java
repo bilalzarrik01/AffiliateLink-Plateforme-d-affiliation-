@@ -9,6 +9,7 @@ import static org.mockito.Mockito.when;
 
 import java.util.Optional;
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
 import org.springframework.context.ApplicationEventPublisher;
@@ -25,7 +26,7 @@ class BudgetEpuiseListenerTest {
         CampaignRepository campaigns = mock(CampaignRepository.class);
         ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
         Campaign campaign = mock(Campaign.class);
-        BudgetEpuiseListener listener = new BudgetEpuiseListener(campaigns, events);
+        BudgetEpuiseListener listener = new BudgetEpuiseListener(campaigns, events, new SimpleMeterRegistry());
         when(campaigns.findByIdForUpdate(10L)).thenReturn(Optional.of(campaign));
         when(campaign.getStatus()).thenReturn(CampaignStatus.ACTIVE);
         when(campaign.getId()).thenReturn(10L);
@@ -44,7 +45,7 @@ class BudgetEpuiseListenerTest {
         CampaignRepository campaigns = mock(CampaignRepository.class);
         ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
         Campaign campaign = mock(Campaign.class);
-        BudgetEpuiseListener listener = new BudgetEpuiseListener(campaigns, events);
+        BudgetEpuiseListener listener = new BudgetEpuiseListener(campaigns, events, new SimpleMeterRegistry());
         when(campaigns.findByIdForUpdate(10L)).thenReturn(Optional.of(campaign));
         when(campaign.getStatus()).thenReturn(CampaignStatus.PAUSED);
 

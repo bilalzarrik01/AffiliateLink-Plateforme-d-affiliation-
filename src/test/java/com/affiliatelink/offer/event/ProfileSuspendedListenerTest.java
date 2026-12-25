@@ -7,6 +7,7 @@ import static org.mockito.Mockito.when;
 import java.util.List;
 
 import org.springframework.context.ApplicationEventPublisher;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
 
@@ -25,7 +26,7 @@ class ProfileSuspendedListenerTest {
         ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
         Campaign firstCampaign = mock(Campaign.class);
         Campaign secondCampaign = mock(Campaign.class);
-        ProfileSuspendedListener listener = new ProfileSuspendedListener(campaignRepository, events);
+        ProfileSuspendedListener listener = new ProfileSuspendedListener(campaignRepository, events, new SimpleMeterRegistry());
         when(campaignRepository.findByOffre_AdvertiserIdAndStatus(10L, CampaignStatus.ACTIVE))
                 .thenReturn(List.of(firstCampaign, secondCampaign));
         when(firstCampaign.getId()).thenReturn(1L);

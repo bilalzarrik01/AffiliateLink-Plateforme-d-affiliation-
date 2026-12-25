@@ -13,15 +13,20 @@ import com.affiliatelink.offer.entity.Campaign;
 import com.affiliatelink.offer.entity.CampaignStatus;
 import com.affiliatelink.offer.repository.CampaignRepository;
 
+import io.micrometer.core.instrument.MeterRegistry;
+import com.affiliatelink.common.BusinessTelemetry;
+
 @Component
 public class ProfileSuspendedListener {
 
     private final CampaignRepository campaignRepository;
     private final ApplicationEventPublisher events;
+    private final MeterRegistry meters;
 
-    public ProfileSuspendedListener(CampaignRepository campaignRepository, ApplicationEventPublisher events) {
+    public ProfileSuspendedListener(CampaignRepository campaignRepository, ApplicationEventPublisher events, MeterRegistry meters) {
         this.campaignRepository = campaignRepository;
         this.events = events;
+        this.meters = meters;
     }
 
     @ApplicationModuleListener
@@ -35,6 +40,8 @@ public class ProfileSuspendedListener {
         for (Campaign campaign : campaigns) {
             campaign.pause();
             campaignRepository.save(campaign);
+            BusinessTelemetry.countAfterCommit(meters, "affiliate.campagnes.pauses", "cause", "advertiser_suspendu");
+            BusinessTelemetry.LOG.atInfo().addKeyValue("cause", "advertiser_suspendu").log("Campagne mise en pause");
             events.publishEvent(new CampaignStopped(campaign.getId(), Instant.now()));
         }
     }

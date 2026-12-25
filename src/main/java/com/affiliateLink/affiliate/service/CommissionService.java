@@ -22,6 +22,11 @@ import com.affiliatelink.common.BudgetEpuise;
 import com.affiliatelink.offer.CampaignApi;
 import com.affiliatelink.offer.CampaignApi.CommissionTerms;
 
+import io.micrometer.core.instrument.MeterRegistry;
+import com.affiliatelink.common.BusinessTelemetry;
+import com.affiliatelink.affiliate.service.PostbackRejection.Reason;
+import com.affiliatelink.affiliate.entity.ConversionType;
+
 @Service
 public class CommissionService {
     private static final List<CommissionStatus> RESERVED = List.of(CommissionStatus.EN_ATTENTE, CommissionStatus.VALIDEE);
@@ -29,11 +34,14 @@ public class CommissionService {
     private final CommissionRepository commissions;
     private final CampaignApi campaigns;
     private final ApplicationEventPublisher events;
+    private final MeterRegistry meters;
 
-    public CommissionService(CommissionRepository commissions, CampaignApi campaigns, ApplicationEventPublisher events) {
+    public CommissionService(CommissionRepository commissions, CampaignApi campaigns,
+            ApplicationEventPublisher events, MeterRegistry meters) {
         this.commissions = commissions;
         this.campaigns = campaigns;
         this.events = events;
+        this.meters = meters;
     }
 
     void recordClick(Click click) {
@@ -44,6 +52,7 @@ public class CommissionService {
         }
         if (reserve(campaignId, terms, terms.payout())) {
             commissions.save(Commission.forClick(campaignId, click, terms.payout()));
+            recordCreation("CPC");
         } else {
             click.markNonBillable();
         }
@@ -53,9 +62,15 @@ public class CommissionService {
         CommissionTerms terms = lockCampaign(campaignId);
         BigDecimal amount = conversionAmount(terms, conversion.getSaleAmount());
         if (!reserve(campaignId, terms, amount)) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Campaign budget is insufficient");
+            throw new PostbackRejection(HttpStatus.CONFLICT, Reason.BUDGET_EPUISE, "Campaign budget is insufficient");
         }
         commissions.save(Commission.forConversion(campaignId, conversion, amount));
+        recordCreation(conversion.getType() == ConversionType.SALE ? "CPA" : "CPL");
+    }
+
+    private void recordCreation(String model) {
+        BusinessTelemetry.countAfterCommit(meters, "affiliate.commissions", "modele", model);
+        BusinessTelemetry.LOG.atInfo().addKeyValue("modele", model).log("Commission creee");
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -69,6 +84,9 @@ public class CommissionService {
         Commission commission = commissions.findById(commissionId)
                 .orElseThrow(() -> new NoSuchElementException("Commission not found"));
         commission.decide(decision, reason);
+        String value = decision == CommissionStatus.VALIDEE ? "validee" : "refusee";
+        BusinessTelemetry.countAfterCommit(meters, "affiliate.commissions.decisions", "decision", value);
+        BusinessTelemetry.LOG.atInfo().addKeyValue("decision", value).log("Decision de commission");
     }
 
     private CommissionTerms lockCampaign(Long campaignId) {

@@ -13,14 +13,19 @@ import com.affiliatelink.offer.entity.Campaign;
 import com.affiliatelink.offer.entity.CampaignStatus;
 import com.affiliatelink.offer.repository.CampaignRepository;
 
+import io.micrometer.core.instrument.MeterRegistry;
+import com.affiliatelink.common.BusinessTelemetry;
+
 @Component
 public class BudgetEpuiseListener {
     private final CampaignRepository campaigns;
     private final ApplicationEventPublisher events;
+    private final MeterRegistry meters;
 
-    public BudgetEpuiseListener(CampaignRepository campaigns, ApplicationEventPublisher events) {
+    public BudgetEpuiseListener(CampaignRepository campaigns, ApplicationEventPublisher events, MeterRegistry meters) {
         this.campaigns = campaigns;
         this.events = events;
+        this.meters = meters;
     }
 
     @ApplicationModuleListener
@@ -32,6 +37,8 @@ public class BudgetEpuiseListener {
         }
         campaign.pause();
         campaigns.save(campaign);
+        BusinessTelemetry.countAfterCommit(meters, "affiliate.campagnes.pauses", "cause", "budget_epuise");
+        BusinessTelemetry.LOG.atInfo().addKeyValue("cause", "budget_epuise").log("Campagne mise en pause");
         events.publishEvent(new CampaignStopped(campaign.getId(), Instant.now()));
     }
 }

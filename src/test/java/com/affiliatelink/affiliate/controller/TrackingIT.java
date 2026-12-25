@@ -25,6 +25,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -41,7 +42,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.containers.MySQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
@@ -62,6 +63,7 @@ import com.affiliatelink.offer.repository.CampaignRepository;
 import com.affiliatelink.offer.repository.OffreRepository;
 import com.affiliatelink.profile.Niche;
 
+@ActiveProfiles("test")
 @SpringBootTest(properties = {
         "spring.docker.compose.enabled=false",
         "app.affiliate.ip-hash-secret=test-only-ip-hash-secret-32-characters"
@@ -76,7 +78,7 @@ class TrackingIT {
             + "&aff%5Fclick_id=old#details";
 
     @Container
-    static final MySQLContainer<?> mysql = new MySQLContainer<>("mysql:8.4");
+    static final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16-alpine");
 
     @Autowired
     private MockMvc mockMvc;
@@ -110,9 +112,9 @@ class TrackingIT {
 
     @DynamicPropertySource
     static void configureDataSource(DynamicPropertyRegistry properties) {
-        properties.add("spring.datasource.url", mysql::getJdbcUrl);
-        properties.add("spring.datasource.username", mysql::getUsername);
-        properties.add("spring.datasource.password", mysql::getPassword);
+        properties.add("spring.datasource.url", postgres::getJdbcUrl);
+        properties.add("spring.datasource.username", postgres::getUsername);
+        properties.add("spring.datasource.password", postgres::getPassword);
     }
 
     @Test
@@ -300,8 +302,8 @@ class TrackingIT {
         }
         assertThat(reserved(participation.getCampaignId())).isEqualByComparingTo("50.00");
         assertThat(jdbc.queryForObject("""
-                SELECT COUNT(*) FROM affiliate_conversions WHERE click_id = UNHEX(REPLACE(?, '-', ''))
-                """, Integer.class, clickId.toString())).isEqualTo(1);
+                SELECT COUNT(*) FROM affiliate_conversions WHERE click_id = ?
+                """, Integer.class, clickId)).isEqualTo(1);
     }
 
     private BigDecimal reserved(Long campaignId) {
@@ -365,7 +367,7 @@ class TrackingIT {
     private void ageBillableClick(Participation participation, int minutes) {
         int updated = jdbc.update("""
                 UPDATE affiliate_clicks
-                SET clicked_at = DATE_SUB(UTC_TIMESTAMP(6), INTERVAL ? MINUTE)
+                SET clicked_at = CURRENT_TIMESTAMP - make_interval(mins => ?)
                 WHERE participation_id = ? AND billable = TRUE
                 """, minutes, participation.getId());
         assertThat(updated).isEqualTo(1);

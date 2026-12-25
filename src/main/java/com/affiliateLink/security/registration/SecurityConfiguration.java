@@ -66,8 +66,12 @@ class SecurityConfiguration {
         RequestMatcher publisher = paths.matcher(HttpMethod.POST, AuthController.REGISTER_PUBLISHER);
         RequestMatcher login = paths.matcher(HttpMethod.POST, "/api/auth/login");
         RequestMatcher tracking = paths.matcher(HttpMethod.GET, "/r/{code}");
+        RequestMatcher health = paths.matcher(HttpMethod.GET, "/actuator/health");
+        RequestMatcher liveness = paths.matcher(HttpMethod.GET, "/actuator/health/liveness");
+        RequestMatcher readiness = paths.matcher(HttpMethod.GET, "/actuator/health/readiness");
 
-        http.securityMatchers(matchers -> matchers.requestMatchers(advertiser, publisher, login, tracking));
+        http.securityMatchers(matchers -> matchers.requestMatchers(
+                advertiser, publisher, login, tracking, health, liveness, readiness));
         configureStateless(http);
         http.authorizeHttpRequests(auth -> auth.anyRequest().permitAll());
         return http.build();
@@ -90,6 +94,7 @@ class SecurityConfiguration {
         http.authorizeHttpRequests(auth -> {
             auth.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll();
             auth.requestMatchers("/api/admin/**").hasRole("ADMIN");
+            auth.requestMatchers("/actuator/**").hasRole("ADMIN");
             auth.requestMatchers(HttpMethod.GET, "/api/advertisers", "/api/publishers").hasRole("ADMIN");
             auth.requestMatchers(HttpMethod.GET, "/api/advertisers/{id}")
                     .access((user, context) -> profileAccess(user, context, Role.ADVERTISER));

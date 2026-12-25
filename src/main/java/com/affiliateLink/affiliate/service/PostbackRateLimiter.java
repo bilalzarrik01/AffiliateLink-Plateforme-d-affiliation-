@@ -7,7 +7,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import com.affiliatelink.common.BusinessTelemetry;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -15,22 +17,23 @@ public class PostbackRateLimiter {
     private static final long WINDOW_NANOS = TimeUnit.MINUTES.toNanos(1);
     private static final long SECOND_NANOS = TimeUnit.SECONDS.toNanos(1);
 
+    private final Counter rejections;
     private final int requestsPerMinute;
     private final LongSupplier nanoTime;
     private final ConcurrentHashMap<Long, Deque<Long>> requestsByAdvertiser = new ConcurrentHashMap<>();
 
     @Autowired
-    public PostbackRateLimiter(
-            @Value("${app.affiliate.postback.requests-per-minute:60}") int requestsPerMinute) {
-        this(requestsPerMinute, System::nanoTime);
+    public PostbackRateLimiter(AffiliateRules rules, MeterRegistry meters) {
+        this(rules.postback().requestsPerMinute(), System::nanoTime, meters.counter("affiliate.postbacks.limites"));
     }
 
-    PostbackRateLimiter(int requestsPerMinute, LongSupplier nanoTime) {
+    PostbackRateLimiter(int requestsPerMinute, LongSupplier nanoTime, Counter rejections) {
         if (requestsPerMinute < 1) {
             throw new IllegalArgumentException("Postback limit must be greater than zero");
         }
         this.requestsPerMinute = requestsPerMinute;
         this.nanoTime = nanoTime;
+        this.rejections = rejections;
     }
 
     public Decision tryAcquire(Long advertiserId) {
@@ -43,6 +46,8 @@ public class PostbackRateLimiter {
             if (timestamps.size() >= requestsPerMinute) {
                 long remainingNanos = WINDOW_NANOS - (now - timestamps.peekFirst());
                 long retryAfterSeconds = (remainingNanos + SECOND_NANOS - 1) / SECOND_NANOS;
+                rejections.increment();
+                BusinessTelemetry.LOG.info("Postback limite");
                 return new Decision(false, retryAfterSeconds);
             }
             timestamps.addLast(now);

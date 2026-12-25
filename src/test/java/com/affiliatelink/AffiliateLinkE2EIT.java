@@ -34,6 +34,8 @@ import java.util.concurrent.TimeUnit;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import io.micrometer.core.instrument.MeterRegistry;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.ApplicationRunner;
@@ -54,7 +56,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
-import org.testcontainers.containers.MySQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
@@ -73,6 +75,7 @@ import com.affiliatelink.offer.entity.PayoutModel;
 import com.affiliatelink.profile.ProfileSuspended;
 import com.affiliatelink.security.repository.CredentialsRepository;
 
+@ActiveProfiles("test")
 @SpringBootTest
 @AutoConfigureMockMvc
 @Testcontainers
@@ -88,10 +91,13 @@ class AffiliateLinkE2EIT {
     private static final String ADMIN_PASSWORD = "integration-only admin phrase";
 
     @Container
-    static final MySQLContainer<?> mysql = new MySQLContainer<>("mysql:8.4");
+    static final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16-alpine");
 
     @TempDir
     static Path jwtKeys;
+
+    @Autowired
+    private MeterRegistry meters;
 
     @Autowired
     private MockMvc mockMvc;
@@ -126,9 +132,9 @@ class AffiliateLinkE2EIT {
 
     @DynamicPropertySource
     static void configureDataSource(DynamicPropertyRegistry registry) throws Exception {
-        registry.add("spring.datasource.url", mysql::getJdbcUrl);
-        registry.add("spring.datasource.username", mysql::getUsername);
-        registry.add("spring.datasource.password", mysql::getPassword);
+        registry.add("spring.datasource.url", postgres::getJdbcUrl);
+        registry.add("spring.datasource.username", postgres::getUsername);
+        registry.add("spring.datasource.password", postgres::getPassword);
         registry.add("spring.docker.compose.enabled", () -> "false");
         registry.add("app.security.admin.email", () -> ADMIN_EMAIL);
         registry.add("app.security.admin.password", () -> ADMIN_PASSWORD);
@@ -553,6 +559,13 @@ class AffiliateLinkE2EIT {
         UUID clickId = createPostbackClick(advertiserId, PayoutModel.CPA_FIXED, Instant.now());
         String body = conversionJson(clickId, "CMD-1001", "SALE");
 
+        var accepted = meters.timer("affiliate.postbacks", "resultat", "accepte", "raison", "AUCUNE");
+        var duplicates = meters.timer("affiliate.postbacks", "resultat", "doublon", "raison", "AUCUNE");
+        var commissionsCreated = meters.counter("affiliate.commissions", "modele", "CPA");
+        long acceptedBefore = accepted.count();
+        long duplicatesBefore = duplicates.count();
+        double commissionsBefore = commissionsCreated.count();
+
         MvcResult created = mockMvc.perform(postback(body).header(HttpHeaders.AUTHORIZATION, bearer))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.clickId").value(clickId.toString()))
@@ -564,6 +577,10 @@ class AffiliateLinkE2EIT {
         mockMvc.perform(postback(body).header(HttpHeaders.AUTHORIZATION, bearer))
                 .andExpect(status().isOk())
                 .andExpect(content().json(created.getResponse().getContentAsString()));
+
+        assertThat(accepted.count()).isEqualTo(acceptedBefore + 1);
+        assertThat(duplicates.count()).isEqualTo(duplicatesBefore + 1);
+        assertThat(commissionsCreated.count()).isEqualTo(commissionsBefore + 1);
 
         assertThat(jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) FROM affiliate_conversions WHERE advertiser_id = ? AND order_id = ?
@@ -860,7 +877,10 @@ class AffiliateLinkE2EIT {
 
         assertPostbackProblem(conversionJson(otherClick, " ", "SALE"), bearer, 400);
         assertPostbackProblem(conversionJson(otherClick, "BAD-TYPE", "UNKNOWN"), bearer, 400);
+        var unknownClicks = meters.timer("affiliate.postbacks", "resultat", "refuse", "raison", "CLIC_INCONNU");
+        long before = unknownClicks.count();
         assertPostbackProblem(conversionJson(UUID.randomUUID(), "UNKNOWN-CLICK", "SALE"), bearer, 404);
+        assertThat(unknownClicks.count()).isEqualTo(before + 1);
     }
 
     @Test

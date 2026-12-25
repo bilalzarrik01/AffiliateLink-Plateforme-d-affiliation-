@@ -1,17 +1,52 @@
-
 services:
-  mysql:
-    image: mysql:8.4
-    container_name: affiliatelink-mysql
+  db:
+    image: postgres:16-alpine
     environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
-      MYSQL_DATABASE: affiliatelink_db
-      MYSQL_USER: ${DB_USERNAME}
-      MYSQL_PASSWORD: ${DB_PASSWORD}
-    ports:
-      - "3307:3306"
+      POSTGRES_DB: affiliatelink
+      POSTGRES_USER: ${DB_USERNAME:?DB_USERNAME requis}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD requis}
     volumes:
-      - mysql_data:/var/lib/mysql
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks: [backend]
+
+  app:
+    image: ${APP_IMAGE:-affiliatelink:local}
+    build:
+      context: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      DB_URL: jdbc:postgresql://db:5432/affiliatelink
+      DB_USERNAME: ${DB_USERNAME:?DB_USERNAME requis}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD requis}
+      APP_AFFILIATE_IP_HASH_SECRET: ${APP_AFFILIATE_IP_HASH_SECRET:?APP_AFFILIATE_IP_HASH_SECRET requis}
+      APP_AFFILIATE_TRACKING_BASE_URL: ${APP_AFFILIATE_TRACKING_BASE_URL:?APP_AFFILIATE_TRACKING_BASE_URL requis}
+      JWT_PRIVATE_KEY_PEM: ${JWT_PRIVATE_KEY_PEM:?JWT_PRIVATE_KEY_PEM requis}
+      JWT_PUBLIC_KEY_PEM: ${JWT_PUBLIC_KEY_PEM:?JWT_PUBLIC_KEY_PEM requis}
+      APP_SECURITY_ADMIN_EMAIL: ${APP_SECURITY_ADMIN_EMAIL:-}
+      APP_SECURITY_ADMIN_PASSWORD: ${APP_SECURITY_ADMIN_PASSWORD:-}
+    ports:
+      - "127.0.0.1:${APP_HTTP_PORT:-8080}:8080"
+      - "127.0.0.1:${APP_MANAGEMENT_PORT:-8081}:8081"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--max-time", "3", "http://127.0.0.1:8081/actuator/health/readiness"]
+      interval: 5s
+      timeout: 4s
+      start_period: 60s
+      retries: 15
+    networks: [frontend, backend]
+
+networks:
+  frontend:
+  backend:
+    internal: true
 
 volumes:
-  mysql_data:
+  postgres_data:
