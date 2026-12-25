@@ -3,11 +3,13 @@ package com.affiliatelink.offer.service;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.isA;
 import static org.mockito.Mockito.*;
 
 import java.util.List;
 import java.util.Optional;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InOrder;
@@ -17,6 +19,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import com.affiliatelink.offer.entity.Campaign;
 import com.affiliatelink.offer.entity.CampaignStatus;
+import com.affiliatelink.offer.CampaignStopped;
 import com.affiliatelink.offer.entity.Offre;
 import com.affiliatelink.offer.mapper.OffreMapper;
 import com.affiliatelink.offer.repository.CampaignRepository;
@@ -37,6 +40,9 @@ class CampaignServiceTest {
 
     @Mock
     private ProfileApi profileApi;
+
+    @Mock
+    private ApplicationEventPublisher events;
 
     @InjectMocks
     private CampaignService campaignService;
@@ -110,6 +116,7 @@ class CampaignServiceTest {
         InOrder order = inOrder(previousActiveCampaign, campaignToActivate, campaignRepository);
         order.verify(previousActiveCampaign).pause();
         order.verify(campaignRepository).save(previousActiveCampaign);
+        verify(events).publishEvent(isA(CampaignStopped.class));
         order.verify(campaignToActivate).activate();
         order.verify(campaignRepository).save(campaignToActivate);
     }

@@ -1,0 +1,20 @@
+[Unit]
+Description=AffiliateLink Docker Compose
+Requires=docker.service
+After=docker.service
+ConditionPathExists=%h/affiliatelink/current/compose.yaml
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=%h/affiliatelink
+Environment=DOCKER_HOST=unix://%t/docker.sock
+ExecStart=/usr/bin/docker compose -p affiliatelink --env-file .env --env-file current/release.env -f current/compose.yaml up --no-build --pull never --abort-on-container-exit
+ExecStop=/usr/bin/docker compose -p affiliatelink --env-file .env --env-file current/release.env -f current/compose.yaml stop
+Restart=always
+RestartSec=5s
+TimeoutStopSec=60s
+UMask=0077
+
+[Install]
+WantedBy=default.target
